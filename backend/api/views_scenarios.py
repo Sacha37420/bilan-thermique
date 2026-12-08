@@ -14,6 +14,7 @@ from rest_framework.views import APIView
 
 from . import access, scenarios as sc_service
 from .models import Scenario, WeatherDataset
+from .views_meteo import ident
 
 
 def _scenario(s, building):
@@ -70,7 +71,7 @@ class ScenariosView(APIView):
         weather = {}
         did = request.data.get('dataset_id')
         if did:
-            weather['dataset_id'] = get_object_or_404(WeatherDataset.objects.defer('series'), pk=did).pk
+            weather['dataset_id'] = get_object_or_404(WeatherDataset.objects.defer('series'), pk=ident(did)).pk
         s = Scenario.objects.create(building=b, name=name, description=str(request.data.get('description') or '')[:2000],
                                     weather=weather, author_sub=access.sub_of(request))
         try:
@@ -112,12 +113,12 @@ class CompareView(APIView):
             return Response({'detail': 'De une à cinq variantes.'}, status=status.HTTP_400_BAD_REQUEST)
         scs = []
         for i in ids:
-            scs.append(None if i in (None, 'base') else get_object_or_404(Scenario, pk=i, building=b))
+            scs.append(None if i in (None, 'base') else get_object_or_404(Scenario, pk=ident(i), building=b))
         meteos = request.data.get('meteos') or []
         if not isinstance(meteos, list) or len(meteos) > 3:
             return Response({'detail': 'Trois météos au plus.'}, status=status.HTTP_400_BAD_REQUEST)
         for m in meteos:
-            get_object_or_404(WeatherDataset.objects.defer('series'), pk=m)
+            get_object_or_404(WeatherDataset.objects.defer('series'), pk=ident(m))
         rows = sc_service.compare(b, scs, meteos, access.sub_of(request))
         vig = []
         for s in scs:

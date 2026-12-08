@@ -33,6 +33,13 @@ def _building(request, pk):
     return get_object_or_404(access.visible_buildings(request), pk=pk)
 
 
+def ident(value):
+    """Identifiant numérique reçu dans un corps de requête ; sinon 400 (et non une erreur 500 à la requête)."""
+    if isinstance(value, bool) or not str(value).isdigit():
+        raise serializers.ValidationError({'detail': 'Identifiant invalide.'})
+    return int(value)
+
+
 class DatasetsView(APIView):
     def get(self, request):
         sub = access.sub_of(request)
@@ -124,7 +131,7 @@ class BuildingWeatherView(APIView):
         if not access.can_declare(request, b):
             return Response({'detail': 'Lecture seule sur ce bâtiment.'}, status=status.HTTP_403_FORBIDDEN)
         did = request.data.get('dataset_id')
-        b.weather_dataset = get_object_or_404(WeatherDataset, pk=did) if did else None
+        b.weather_dataset = get_object_or_404(WeatherDataset, pk=ident(did)) if did else None
         b.save(update_fields=['weather_dataset'])
         return Response({'selected': b.weather_dataset_id})
 
@@ -139,7 +146,7 @@ class CompareWeatherView(APIView):
             return Response({'detail': 'De un à quatre jeux météo.'}, status=status.HTTP_400_BAD_REQUEST)
         rows = []
         for did in ids:
-            ds = get_object_or_404(WeatherDataset.objects.defer('series'), pk=did)
+            ds = get_object_or_404(WeatherDataset.objects.defer('series'), pk=ident(did))
             spec = {'dataset_id': ds.pk, 'start': request.data.get('start') or None, 'end': request.data.get('end') or None}
             try:
                 run, _ = calc_service.run_level(b, 'N1', weather_spec=spec, owner_sub=access.sub_of(request))

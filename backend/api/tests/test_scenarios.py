@@ -55,6 +55,16 @@ class ScenarioTest(TestCase):
         self.assertLess(by[(None, hot.pk)]['heating_kwh'], by[(None, None)]['heating_kwh'])
         self.assertLessEqual(by[(s.pk, hot.pk)]['hours_over_28'], by[(None, hot.pk)]['hours_over_28'])
 
+    def test_non_numeric_ids_are_refused_with_400(self):
+        c = client_for(sub='u')
+        url = f'/api/batiments/{self.b.pk}'
+        self.assertEqual(c.post(f'{url}/scenarios/', {'name': 'x', 'dataset_id': 'abc'}, format='json').status_code, 400)
+        self.assertEqual(Scenario.objects.count(), 0)
+        self.assertEqual(c.post(f'{url}/comparer/', {'scenarios': ['abc']}, format='json').status_code, 400)
+        self.assertEqual(c.post(f'{url}/comparer/', {'scenarios': [None], 'meteos': ['abc']}, format='json').status_code, 400)
+        self.assertEqual(c.put(f'{url}/meteo/', {'dataset_id': 'abc'}, format='json').status_code, 400)
+        self.assertEqual(c.post(f'{url}/comparer-meteo/', {'jeux': ['abc']}, format='json').status_code, 400)
+
     def test_validation_and_permissions(self):
         c = client_for(sub='u')
         self.assertEqual(c.post(f'/api/batiments/{self.b.pk}/scenarios/', {'name': 'x', 'bundles': ['inconnu']}, format='json').status_code, 400)
