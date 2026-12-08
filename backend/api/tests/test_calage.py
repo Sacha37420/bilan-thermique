@@ -50,6 +50,17 @@ class ParsingTest(SimpleTestCase):
         self.assertEqual(len(m), 2)
         self.assertEqual(m[0]['kwh'], sum(10 + d for d in range(1, 32)))
 
+    def test_non_finite_values_refused(self):
+        # « nan » ou « inf » passent float() : sans contrôle, la mesure entrait en base et faussait le calage
+        for kwh in ('nan', 'inf', '-inf'):
+            with self.assertRaises(calibration.MeasureError):
+                calibration.parse_bills([{'start': '2024-01-01', 'end': '2024-02-01', 'kwh': kwh}])
+        with self.assertRaises(calibration.MeasureError):
+            calibration.parse_curve_csv('date;kWh\n2024-01-01;10\n2024-01-02;nan\n')
+        with self.assertRaises(calibration.MeasureError):
+            calibration.parse_sensor_csv('date;temp\n2024-01-01T00:00:00;19,5\n2024-01-01T01:00:00;inf\n')
+        self.assertEqual(calibration.parse_sensor_csv('date;temp\n2024-01-01T00:00:00;19,5\n')[0]['value'], 19.5)
+
     def test_ashrae_criteria(self):
         c = calibration.criteria([100, 200, 300], [102, 195, 305])
         self.assertTrue(c['ok'])

@@ -17,6 +17,7 @@ import hashlib
 import secrets
 from datetime import timedelta
 
+from django.db.models import F
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -222,6 +223,10 @@ class AcceptInvitationView(APIView):
             if code.startswith(INVITE_PREFIX) else None
         if inv is None or inv.revoked_at or inv.expires_at <= timezone.now() or inv.uses >= inv.max_uses or not sub:
             return Response({'detail': 'Invitation invalide, expirée ou déjà utilisée.'}, status=status.HTTP_400_BAD_REQUEST)
+        # Une utilisation se réserve d'abord, par une mise à jour conditionnelle : deux acceptations
+        # simultanées ne dépassent pas `max_uses`.
+        if not Invitation.objects.filter(pk=inv.pk, uses__lt=F('max_uses')).update(uses=F('uses') + 1):
+            return Response({'detail': 'Invitation invalide, expirée ou déjà utilisée.'}, status=status.HTTP_400_BAD_REQUEST)
         name = access.name_of(request)
         if inv.building_id:
             BuildingAccess.objects.update_or_create(building=inv.building, sub=sub,
@@ -234,5 +239,4 @@ class AcceptInvitationView(APIView):
             elif m.role != PortfolioMember.GESTIONNAIRE_PARC:  # une invitation ne rétrograde personne
                 m.role, m.display_name = inv.role, name
                 m.save(update_fields=['role', 'display_name'])
-        Invitation.objects.filter(pk=inv.pk).update(uses=inv.uses + 1)
         return Response({'portfolio_id': inv.portfolio_id, 'building_id': inv.building_id, 'role': inv.role})
