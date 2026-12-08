@@ -55,7 +55,7 @@ def parse_bills(rows):
             s, e, k = _d(r['start']).date(), _d(r['end']).date(), float(str(r['kwh']).replace(',', '.'))
         except (KeyError, TypeError, ValueError):
             raise MeasureError('Facture : début, fin et kWh attendus.') from None
-        if e <= s or not 7 <= (e - s).days <= 400 or k < 0:
+        if e <= s or not 7 <= (e - s).days <= 400 or not math.isfinite(k) or k < 0:
             raise MeasureError('Facture : période de 7 à 400 jours, consommation positive.')
         out.append({'start': s.isoformat(), 'end': e.isoformat(), 'kwh': round(k, 2)})
     if not out:
@@ -76,6 +76,8 @@ def parse_curve_csv(text):
         try:
             t = _d(row[0])
             v = float(row[1].replace(',', '.'))
+            if not math.isfinite(v):
+                raise ValueError
         except (MeasureError, ValueError):
             if i == 0:
                 continue  # en-tête
@@ -103,7 +105,10 @@ def parse_sensor_csv(text):
     out = []
     for i, row in enumerate(reader):
         try:
-            out.append({'t': _d(row[0]).isoformat(), 'value': float(row[1].replace(',', '.'))})
+            v = float(row[1].replace(',', '.'))
+            if not math.isfinite(v):
+                raise ValueError
+            out.append({'t': _d(row[0]).isoformat(), 'value': v})
         except (IndexError, MeasureError, ValueError):
             if i == 0:
                 continue

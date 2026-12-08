@@ -4,6 +4,7 @@ from datetime import timedelta
 from unittest import mock
 
 from django.conf import settings
+from django.db.models import F
 from django.test import TestCase
 from django.utils import timezone
 
@@ -214,6 +215,22 @@ class ParcAccessTest(TestCase):
         Invitation.objects.filter(uses=0).update(expires_at=timezone.now() - timedelta(minutes=1))
         self.assertEqual(client_for(sub='c').post('/api/invitations/accepter/', {'code': code2}, format='json').status_code, 400)
         self.assertEqual(client_for(sub='d').post('/api/invitations/accepter/', {'code': 'btinv_faux'}, format='json').status_code, 400)
+
+    def test_concurrent_acceptance_does_not_exceed_max_uses(self):
+        code = self._invite('lecteur')  # une seule utilisation
+        real_now = timezone.now
+
+        def other_acceptance_meanwhile():
+            # une autre personne accepte entre la lecture de l'invitation et l'octroi du rôle
+            Invitation.objects.filter(prefix=code[:12]).update(uses=F('uses') + 1)
+            return real_now()
+
+        with mock.patch('api.views_parc.timezone') as tz:
+            tz.now.side_effect = other_acceptance_meanwhile
+            r = client_for(sub='b').post('/api/invitations/accepter/', {'code': code}, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertFalse(PortfolioMember.objects.filter(portfolio=self.p, sub='b').exists())
+        self.assertEqual(Invitation.objects.get(prefix=code[:12]).uses, 1)
 
     def test_invitation_never_demotes_a_manager(self):
         self.g.post('/api/invitations/accepter/', {'code': self._invite('lecteur')}, format='json')
