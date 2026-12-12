@@ -1,6 +1,7 @@
 """Intelligence artificielle du lab sur le compte de l'utilisateur (Lot 21, refonte — § B8 ; chantier modal-ia).
 
-GET /api/ai-settings/        l'IA de l'app : celle du lab (Modal, par oauth-hub), lien « Activer » (aucun appel réseau)
+GET /api/ai-settings/        l'IA de l'app : celle du lab (Modal, par oauth-hub) (aucun appel réseau)
+GET /api/ai-status/          état réel pour l'appelant (`lab_ai.status_view`, contrat modal-ia I3 v7) : bandeau du frontend
 GET/POST /api/batiments/<id>/documents/        dépôt (multipart `file`), lecture locale ; XML DPE → propositions sans IA
 DELETE /api/documents/<id>/
 POST /api/documents/<id>/estimation/           {pages?} → pages et jetons estimés, avant envoi ; IA pas prête ⇒ ai_<code>
@@ -11,11 +12,11 @@ POST /api/propositions/<id>/decision/          {decision: acceptee|rejetee}
 Chantier modal-ia (I4) : Claude, Mistral et Albert sont retirés, ainsi que le coffre des clés (`AiKeyVault`) et sa
 route de saisie `/api/ai-keys/` (seule route retirée : son modèle disparaît). `PUT /api/ai-settings/` (choix du
 fournisseur et du modèle) disparaît avec lui : un seul modèle sert l'app (`lab-ai.json`). Une erreur de l'IA rend
-`{"code": "ai_<code>", "detail", "manage_url"?}` avec le statut de `LabAIError` (api/ai_errors.py), jamais 500.
+`LabAIError.as_dict()` — `{"code": "ai_<code>", "detail", "manage_url"?, "manage_label"?, "state"?}` — avec le
+statut de `LabAIError`, jamais 500 (v7 : phrase, lien et libellé viennent tous de `api/lab_ai.py`).
 Le champ `provider` éventuellement envoyé par un ancien client est ignoré.
 """
 
-from django.conf import settings
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -24,7 +25,6 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import access, documents, facts, lab_ai, storage_client, tasks
-from .ai_errors import ai_error_response
 from .models import AIExtractionRun, BuildingDocument, FactProposal, Job
 from .serializers import JobSerializer
 
@@ -32,16 +32,12 @@ PROVIDER = 'lab'
 PROVIDER_LABEL = 'IA du lab (Modal, sur votre compte)'
 
 
-def manage_url():
-    return f'/oauth-hub/ai?app={settings.LAB_AI_APP}'
-
-
 class AiSettingsView(APIView):
-    """Ce que l'interface affiche de l'IA de l'app. Ne demande rien à oauth-hub (l'état réel est vérifié à
-    l'estimation et à l'envoi)."""
+    """Ce que l'interface affiche de l'IA de l'app. Ne demande rien à oauth-hub : l'état réel, avec la phrase et
+    le lien à suivre, est rendu par `GET /api/ai-status/` (v7) et revérifié à l'estimation et à l'envoi."""
 
     def get(self, request):
-        return Response({'provider': PROVIDER, 'label': PROVIDER_LABEL, 'manage_url': manage_url()})
+        return Response({'provider': PROVIDER, 'label': PROVIDER_LABEL})
 
 
 def ia_prete(request):
@@ -51,7 +47,8 @@ def ia_prete(request):
         raise lab_ai.LabAIError('not_ready')
     etat = lab_ai.status(user_token=request.auth)
     if not etat.get('ready'):
-        raise lab_ai.LabAIError(etat.get('code') or 'not_ready')
+        # v7 : l'état (construction, échec, arrêt, mise à jour) choisit la phrase et le lien.
+        raise lab_ai.LabAIError(etat.get('code') or 'not_ready', etat.get('state'))
 
 
 def _doc(d):
@@ -143,7 +140,7 @@ class EstimateView(APIView):
         try:
             ia_prete(request)
         except lab_ai.LabAIError as exc:
-            return ai_error_response(exc)
+            return Response(exc.as_dict(), status=exc.status)
         est = documents.estimate(d.pages, idx)
         return Response({'provider': PROVIDER, 'provider_label': PROVIDER_LABEL, 'model': '',
                          'pages': idx, 'tokens_estimated': est,
@@ -168,7 +165,7 @@ class ExtractView(APIView):
         try:
             ia_prete(request)
         except lab_ai.LabAIError as exc:
-            return ai_error_response(exc)
+            return Response(exc.as_dict(), status=exc.status)
         run = AIExtractionRun.objects.create(document=d, owner_sub=sub, provider=PROVIDER, model='', pages_sent=idx,
                                              tokens_estimated=documents.estimate(d.pages, idx))
         # La tâche paie avec le compte de `job.owner_sub` (on_behalf_of) : le `sub` de l'appelant, mémorisé ici.

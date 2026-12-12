@@ -300,6 +300,10 @@ propriétaire.
 
 #### Réutiliser ce qu'App Builder a déjà mis en service [C, PR du 2026-11-11 au 2026-11-14]
 
+> **Remplacé le 2026-12-12 (chantier du lab modal-ia, PR #27 ; lot 47 de `FEUILLE_DE_ROUTE.md`)** : coffre
+> `AiKeyVault`, fournisseurs Claude/Mistral/Albert et `/api/ai-keys/` sont retirés ; l'IA est celle du lab (Modal,
+> compte de chaque utilisateur, par oauth-hub, `api/lab_ai.py`). Ce qui suit est la conception d'origine.
+
 App Builder v2 a résolu exactement ce problème, testé et en service. bilan-thermique **reprend le
 même schéma** au lieu d'en inventer un second :
 

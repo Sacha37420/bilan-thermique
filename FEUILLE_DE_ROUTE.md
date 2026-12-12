@@ -427,6 +427,9 @@ La paroi mitoyenne est au Lot 12.
 **Vérifié le :** 2026-11-14 — 408 tests OK (dont tous les tests du N2 existants, inchangés).
 
 ## Lot 21 — IA documentaire sur le compte de l'utilisateur   ·   statut : livré
+> **Coffre et fournisseurs remplacés le 2026-12-12 (modal-ia, PR #27)** : plus de `AiKeyVault`, de Claude, Mistral ni
+> Albert, plus de `/api/ai-keys/` (les tests du coffre ont quitté `test_ia.py`) ; l'IA est celle du lab (Modal, compte de chaque
+> utilisateur, par oauth-hub) — voir le lot 47. Documents, XML DPE sans IA, estimation, contrôle et validation restent.
 **Objectif :** l'IA lit les documents d'un bâtiment et **propose** des valeurs ; elle ne calcule jamais la
 physique ; rien n'entre dans la fiche sans validation ; chaque utilisateur paie sa propre IA (refonte § B8).
 **Tâches :**
@@ -1006,9 +1009,31 @@ références publiées, corriger ce qui est faux et expliquer ce qui reste (chan
 - [x] Suite complète verte, cloisonnement 3/3
 **Vérifié le :** 2026-11-17 — écarts restants et décisions en attente : `chantiers/bt-validation-physique/RAPPORT.md`
 
+## Lot 47 — IA par Modal (chantier du lab modal-ia)   ·   statut : livré
+**Objectif :** l'IA documentaire passe par l'IA du lab : un modèle ouvert sur le compte Modal de chaque utilisateur,
+activé dans oauth-hub (« Mes IA ») ; plus aucune clé de fournisseur dans l'app (contrat modal-ia v2 à v7.1).
+**Tâches :**
+- [x] v2-v6 (PR #27, 2026-12-12) : `api/lab_ai.py` et `enregistrer_ia` copiés du gabarit, `backend/lab-ai.json`
+  (`chat` → `qwen3-4b-instruct`) ; boucle `proposer_faits` par `lab_ai.chat(tools=…)` ; estimation et envoi vérifient
+  `lab_ai.status` avec le jeton de l'appelant ; la tâche paie au nom de `job.owner_sub` ; purge du coffre
+  (`0030_purger_cles_ia`, `0031_lab_ai`), `anthropic` retiré ; `sso-net` au worker
+- [x] v7 (lisibilité) : `GET /api/ai-status/` (`lab_ai.status_view`) ; toute erreur d'IA par `LabAIError.as_dict()`
+  (phrase, lien, libellé `manage_label`, `state`) — l'ancien `api/ai_errors.py` et le `manage_url` recalculé de
+  `views_ia.py` sont retirés, `/api/ai-settings/` ne rend plus de lien ; le job d'extraction garde `as_dict()` ;
+  `lab-ai.json` gagne `title` ; délais `LAB_AI_WAIT_S`/`LAB_AI_TIMEOUT_S` à 55 + 55
+- [x] Frontend v7 : `shared/lab-ai/` copié du gabarit ; bandeau `<app-ai-status-banner />` en tête de l'onglet IA
+  (seul écran qui déclenche l'IA) ; `<app-ai-error>` pour les erreurs d'estimation, d'envoi et du job ; plus aucun
+  libellé de lien écrit en dur
+**Tests à passer avant de clore le lot :**
+- [x] `api.tests.test_lab_ai_identite` (copies identiques au gabarit), `api.tests.test_lab_ai`,
+  `api.tests.test_enregistrer_ia`, `api.tests.test_ia_du_lab` (409 `building` et budget avec `manage_label`/`state`,
+  `/api/ai-status/`, job qui garde `as_dict()`) ; suite complète verte ; `ng build`
+- [ ] Navigateur réel : bandeau et lien vers oauth-hub, avec un compte Modal relié (non éprouvé)
+**Vérifié le :** 2026-12-12 — voir le rapport du secteur C2-bilan-thermique (`chantiers/modal-ia/rapports/`)
+
 ## Mise en service — chantier « failles » (2026-11-01)
 Les mentions « non déployé » ci-dessus datent d'avant cette mise en service. Image construite pendant
 que l'ancienne tournait, `scripts/app-test.sh` : 244 tests OK, puis `up -d --no-build` ; ports
 publiés sur `127.0.0.1` ; client Keycloak passé en PKCE S256 exigé, URI de retour réduites à celles de
 l'app (`create-app-client.sh --pkce --prune-uris`) ; cloisonnement `lab-runner` 3/3 avant et après le durcissement du client, puis de nouveau 3/3 sur Keycloak 26.8.1.
-Restent les vérifications en navigateur réel notées dans les lots (images, coffres de clés, envois).
+Restent les vérifications en navigateur réel notées dans les lots (images, coffres de clés — remplacés le 2026-12-12, modal-ia —, envois).

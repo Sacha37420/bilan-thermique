@@ -2,10 +2,11 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DatePipe } from '@angular/common';
 import { RefonteApiService } from '../../core/refonte-api.service';
-import { IaReglages, McpInfo, McpTok } from './ia.types';
+import { McpInfo, McpTok } from './ia.types';
 
 /** Onglet IA › votre IA : l'IA du lab (Modal, par oauth-hub — chantier modal-ia ; plus aucune clé saisie ici) et les
- *  jetons personnels du serveur MCP (Claude Code, Mistral Vibe), inchangés. */
+ *  jetons personnels du serveur MCP (Claude Code, Mistral Vibe), inchangés. L'état de l'IA et le lien vers oauth-hub
+ *  (texte rendu par le backend) sont dans le bandeau en tête de l'onglet (`<app-ai-status-banner />`, v7). */
 @Component({
   selector: 'app-ia-cles',
   standalone: true,
@@ -25,8 +26,8 @@ import { IaReglages, McpInfo, McpTok } from './ia.types';
       <p class="etat">L'IA de bilan-thermique est celle du lab : un modèle ouvert, sur <strong>votre</strong> compte Modal.</p>
       <p class="rf-hint">L'IA lit les documents d'un bâtiment (DPE, audit, factures) et <strong>propose</strong> des valeurs, que vous
         validez une à une. Elle ne calcule jamais la physique. Elle tourne sur votre compte Modal, que vous activez une fois pour
-        cette application dans oauth-hub ; aucune clé n'est saisie ni gardée ici.</p>
-      <p><a class="rf-btn primary" [href]="manageUrl()">Activer l'IA de cette application</a></p>
+        cette application dans oauth-hub (« Mes IA ») ; aucune clé n'est saisie ni gardée ici. Tant qu'elle n'est pas prête,
+        le bandeau en haut de l'onglet dit pourquoi et mène à la bonne page.</p>
       @if (error()) { <p class="rf-error" role="alert">{{ error() }}</p> }
         <div class="fourn">
           <h3>Avec votre abonnement : Claude Code ou Mistral Vibe</h3>
@@ -71,8 +72,6 @@ import { IaReglages, McpInfo, McpTok } from './ia.types';
 })
 export class IaClesComponent implements OnInit {
   private rf = inject(RefonteApiService);
-  /** Lien vers « Mes IA » d'oauth-hub (chemin absolu de l'origine du lab ; jamais d'appel à oauth-hub d'ici). */
-  manageUrl = signal('/oauth-hub/ai?app=bilan-thermique');
   error = signal('');
   jetons = signal<McpTok[]>([]);
   info = signal<McpInfo | null>(null);
@@ -81,11 +80,7 @@ export class IaClesComponent implements OnInit {
   tokPortee = 'lire';
   tokJours = 30;
 
-  ngOnInit(): void { this.charger(); this.chargerJetons(); }
-
-  charger(): void {
-    this.rf.get<IaReglages>('/ai-settings/').subscribe({ next: s => { if (s?.manage_url) this.manageUrl.set(s.manage_url); } });
-  }
+  ngOnInit(): void { this.chargerJetons(); }
 
   chargerJetons(): void {
     this.rf.get<McpTok[]>('/mcp-tokens/').subscribe({ next: t => this.jetons.set(t), error: () => this.jetons.set([]) });

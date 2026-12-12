@@ -3,6 +3,8 @@ import { DecimalPipe } from '@angular/common';
 import { ApiService } from '../../core/api.service';
 import { RefonteApiService } from '../../core/refonte-api.service';
 import { ContexteService } from '../../core/contexte.service';
+import { AiErrorComponent } from '../../shared/lab-ai/ai-error.component';
+import { readAiError } from '../../shared/lab-ai/lab-ai';
 
 interface Doc { id: number; kind: string; filename: string; size_bytes: number; n_pages: number; pages_with_text: number[];
   stored: boolean; note?: string | null; }
@@ -10,8 +12,6 @@ interface Prop { id: number; key: string; label: string; value: unknown; unit: s
   check: string; check_message: string; decision: string; document: string; provider: string; }
 interface Estimate { provider: string; provider_label: string; model: string; pages: number[]; tokens_estimated: number;
   fits: boolean; key_configured: boolean; warning: string; }
-/** Erreur uniforme de l'IA du lab (chantier modal-ia) : `{code: 'ai_…', detail, manage_url?}`. */
-interface ErreurIa { code?: string; detail?: string; manage_url?: string; }
 
 const CHECK_LABEL: Record<string, string> = { ok: 'contrôle passé', hors_plage: 'hors plage plausible',
   incoherent: 'incohérent avec la fiche', extrait_introuvable: 'extrait introuvable dans le document', cle_inconnue: 'donnée inconnue' };
@@ -21,7 +21,7 @@ const CHECK_LABEL: Record<string, string> = { ok: 'contrôle passé', hors_plage
 @Component({
   selector: 'app-documents',
   standalone: true,
-  imports: [DecimalPipe],
+  imports: [AiErrorComponent, DecimalPipe],
   templateUrl: './documents.component.html',
 })
 export class DocumentsComponent implements OnChanges, OnDestroy {
@@ -40,8 +40,9 @@ export class DocumentsComponent implements OnChanges, OnDestroy {
   checkLabel = CHECK_LABEL;
   docs = signal<Doc[]>([]);
   props = signal<Prop[]>([]);
-  /** Lien « Activer l'IA de cette application » (oauth-hub), présent quand l'IA n'est pas prête ou le crédit épuisé. */
-  manageUrl = signal('');
+  /** Erreur de l'IA du lab (`LabAIError.as_dict()` d'une vue ou du job), rendue par `<app-ai-error>` : phrase et lien
+   *  (texte `manage_label`) viennent du backend, le lien n'est montré que sous `/oauth-hub/` (chantier modal-ia, v7). */
+  aiErr = signal<unknown>(null);
   storage = signal(false);
   estimate = signal<Estimate | null>(null);
   estimateDoc = signal<number | null>(null);
@@ -83,14 +84,14 @@ export class DocumentsComponent implements OnChanges, OnDestroy {
     this.rf.del(`/documents/${d.id}/`).subscribe({ next: () => { this.estimate.set(null); this.load(); } });
   }
 
-  /** Affiche une erreur de l'API ; une erreur de l'IA du lab donne aussi, s'il y a lieu, le lien « Activer ». */
-  private echec(e: { error?: ErreurIa } | null | undefined, repli: string): void {
+  /** Affiche une erreur de l'API : une erreur `ai_*` passe par `<app-ai-error>`, toute autre par le message de l'écran. */
+  private echec(e: { error?: { detail?: string } } | null | undefined, repli: string): void {
+    if (readAiError(e)) { this.aiErr.set(e); return; }
     this.error.set(e?.error?.detail ?? repli);
-    this.manageUrl.set(e?.error?.manage_url ?? '');
   }
 
   askEstimate(d: Doc): void {
-    this.error.set(''); this.manageUrl.set(''); this.estimate.set(null); this.estimateDoc.set(d.id);
+    this.error.set(''); this.aiErr.set(null); this.estimate.set(null); this.estimateDoc.set(d.id);
     this.rf.post<Estimate>(`/documents/${d.id}/estimation/`, {}).subscribe({
       next: e => this.estimate.set(e), error: e => this.echec(e, 'Estimation impossible.') });
   }
@@ -98,13 +99,14 @@ export class DocumentsComponent implements OnChanges, OnDestroy {
   extract(): void {
     const e = this.estimate(); const id = this.estimateDoc();
     if (!e || !id) return;
-    this.error.set(''); this.manageUrl.set(''); this.busy.set(true);
+    this.error.set(''); this.aiErr.set(null); this.busy.set(true);
     this.rf.post<{ id: number }>(`/documents/${id}/extraire/`, { pages: e.pages, confirm: true }).subscribe({
       next: j => { this.estimate.set(null); this.jobMsg.set('Lecture par l’IA en cours…'); clearInterval(this.timer);
         this.timer = setInterval(() => this.api.getJob(j.id).subscribe({ next: x => {
-          const job = x as { status: string; message: string; result?: ErreurIa | null };
-          this.jobMsg.set(job.message || 'Lecture en cours…');
-          if (job.status === 'ERROR') this.manageUrl.set(job.result?.manage_url ?? '');
+          const job = x as { status: string; message: string; result?: unknown };
+          // Échec de l'IA : le job garde `as_dict()` ; sa phrase (= job.message) n'est montrée qu'une fois, avec son lien.
+          if (job.status === 'ERROR' && readAiError(job.result)) { this.aiErr.set(job.result); this.jobMsg.set(''); }
+          else this.jobMsg.set(job.message || 'Lecture en cours…');
           if (job.status === 'DONE' || job.status === 'ERROR') { clearInterval(this.timer); this.busy.set(false); this.load(); }
         } }), 1500); },
       error: er => { this.busy.set(false); this.echec(er, 'Envoi refusé.'); },

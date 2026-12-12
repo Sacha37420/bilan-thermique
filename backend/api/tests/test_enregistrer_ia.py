@@ -137,16 +137,35 @@ class EnregistrerIaTests(SimpleTestCase):
             line, _, _ = self.run_cmd()
         self.assertEqual(line, 'IA : enregistrement impossible (RuntimeError).')
 
-    def test_gabarit_valide(self):
-        """Le `lab-ai.json` du gabarit est du JSON à la forme d'I1.4 (modèle à remplacer)."""
-        # Paquet api/tests/ : lab-ai.json est trois niveaux au-dessus (à côté de manage.py).
-        path = Path(__file__).resolve().parent.parent.parent / 'lab-ai.json'
-        if not path.is_file():
-            self.fail('lab-ai.json absent à côté de manage.py')
-        data = json.loads(path.read_text(encoding='utf-8'))
-        self.assertEqual(data['version'], 1)
-        self.assertEqual(data['provider'], 'modal')
-        self.assertTrue(1 <= len(data['services']) <= 3)
-        for service in data['services']:
-            self.assertEqual(set(service), {'name', 'kind', 'model'})
-            self.assertIn(service['kind'], ('chat', 'ocr', 'image'))
+    def test_definition_valide(self):
+        """`lab-ai.json` (app à IA) et `lab-ai.json.exemple` (gabarit) ont la forme d'I1.4 v7."""
+        backend = Path(lab_ai.__file__).resolve().parent.parent
+        paths = [p for p in (backend / 'lab-ai.json', backend / 'lab-ai.json.exemple') if p.is_file()]
+        if not paths:
+            self.skipTest('ni lab-ai.json ni lab-ai.json.exemple dans cette app')
+        for path in paths:
+            with self.subTest(fichier=path.name):
+                data = json.loads(path.read_text(encoding='utf-8'))
+                self.assertLessEqual(set(data), {'version', 'provider', 'title', 'services'})
+                self.assertEqual(data['version'], 1)
+                self.assertEqual(data['provider'], 'modal')
+                if 'title' in data:
+                    self.assertIsInstance(data['title'], str)
+                    self.assertTrue(1 <= len(data['title']) <= 60)
+                    self.assertFalse(set('<>') & set(data['title']))
+                self.assertTrue(1 <= len(data['services']) <= 3)
+                for service in data['services']:
+                    self.assertEqual(set(service), {'name', 'kind', 'model'})
+                    self.assertIn(service['kind'], ('chat', 'ocr', 'image'))
+                    self.assertRegex(service['model'], r'^[a-z0-9][a-z0-9._-]*$')
+                self.assertEqual(len({s['name'] for s in data['services']}), len(data['services']))
+
+    def test_gabarit_sans_lab_ai_json(self):
+        """Sans `lab-ai.json` (gabarit, app sans IA), rien n'est envoyé et la commande sort à 0."""
+        with mock.patch('api.lab_ai.requests.post') as post, \
+             mock.patch('api.management.commands.enregistrer_ia.requests.put') as put:
+            out = io.StringIO()
+            call_command('enregistrer_ia', stdout=out)
+        self.assertEqual(out.getvalue().strip(), 'IA : pas de lab-ai.json, rien à enregistrer.')
+        post.assert_not_called()
+        put.assert_not_called()

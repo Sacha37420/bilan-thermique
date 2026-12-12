@@ -7,7 +7,7 @@
   <label class="rf-btn" style="display: inline-flex; align-items: center; cursor: pointer">Déposer un document
     <input type="file" accept=".pdf,.xml,.txt" (change)="upload($event)" [disabled]="busy()" aria-label="Déposer un document" style="display:none"></label>
   @if (error()) { <p class="rf-error" role="alert">{{ error() }}</p> }
-  @if (manageUrl(); as url) { <p><a class="rf-btn" [href]="url">Activer l'IA de cette application</a></p> }
+  <app-ai-error [error]="aiErr()" />
   @if (ok()) { <p class="rf-ok" role="status">{{ ok() }}</p> }
   @if (jobMsg()) { <p class="rf-hint" role="status">{{ jobMsg() }}</p> }
 
