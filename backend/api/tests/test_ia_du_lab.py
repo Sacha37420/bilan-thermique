@@ -27,6 +27,7 @@ KC_TOKEN = 'http://faux-keycloak:8080/realms/ssolab/protocol/openid-connect/toke
 MODAL = 'https://faux--bilan-thermique-chat.modal.run'
 URL_CLE = f'{HUB}/api/ai/{APP}/key'
 MANAGE_URL = f'/oauth-hub/ai?app={APP}'
+KEYS_URL = '/oauth-hub/keys'
 CLE_MODAL = 'ws-SECRET-modal-0123'
 SECRET_SERVICE = 'secret-du-compte-de-service'
 SECRETS = (CLE_MODAL, 'wk-ID-modal', SECRET_SERVICE, 'jeton-du-service', HUB, MODAL, 'modal.run', 'faux-keycloak')
@@ -69,8 +70,8 @@ def cle_ok():
                      'key_secret': CLE_MODAL, 'endpoints': {'chat': MODAL}})
 
 
-def hub_409(code='not_ready'):
-    return Rep(409, {'code': code, 'detail': 'phrase du hub', 'state': None, 'manage_url': '/oauth-hub/ai'})
+def hub_409(code='not_ready', state=None):
+    return Rep(409, {'code': code, 'detail': 'phrase du hub', 'state': state, 'manage_url': '/oauth-hub/ai'})
 
 
 def modal_outil(faits, finish='tool_calls', arguments=None):
@@ -175,18 +176,37 @@ class VuesIATests(CasIA):
                 r = vue()
                 self.assertEqual(r.status_code, 409, r.content)
                 self.assertEqual(r.json(), {'code': 'ai_not_ready', 'detail': lab_ai._ERRORS['not_ready'][1],
-                                            'manage_url': MANAGE_URL})
+                                            'manage_url': MANAGE_URL,
+                                            'manage_label': "Activer l'IA de cette application"})
                 self.assertEqual(reseau.vers('modal'), [])
         self.assertFalse(Job.objects.exists())
         self.assertFalse(AIExtractionRun.objects.exclude(provider='local').exists())
 
+    def test_ia_en_construction_409_etat_et_libelle(self):
+        """v7 : l'état de l'activation choisit la phrase et le libellé du lien (plus « pas activée »)."""
+        for nom, vue in self.vues.items():
+            with self.subTest(nom):
+                reseau = self.reseau_ia(hub=[hub_409('not_ready', 'building')])
+                r = vue()
+                self.assertEqual(r.status_code, 409, r.content)
+                self.assertEqual(r.json(), {
+                    'code': 'ai_not_ready', 'state': 'building', 'manage_url': MANAGE_URL,
+                    'manage_label': 'Suivre la construction',
+                    'detail': "L'IA de cette application est en cours de construction dans votre compte "
+                              'Modal : réessayez dans quelques minutes.'})
+                self.assertEqual(reseau.vers('modal'), [])
+        self.assertFalse(Job.objects.exists())
+
     def test_budget_atteint_409_avec_lien(self):
+        """v7 : le budget renvoie vers « Mes clés » (consommation), pas vers « Activer »."""
         for nom, vue in self.vues.items():
             with self.subTest(nom):
                 self.reseau_ia(hub=[hub_409('budget_reached')])
                 r = vue()
                 self.assertEqual(r.status_code, 409)
-                self.assertEqual((r.json()['code'], r.json()['manage_url']), ('ai_budget', MANAGE_URL))
+                self.assertEqual(r.json(), {
+                    'code': 'ai_budget', 'manage_url': KEYS_URL, 'manage_label': 'Voir ma consommation Modal',
+                    'detail': "Crédit Modal du mois presque épuisé : l'IA reprend le mois prochain."})
 
     def test_app_non_autorisee_403_sans_lien(self):
         for nom, vue in self.vues.items():
@@ -196,6 +216,7 @@ class VuesIATests(CasIA):
                 self.assertEqual(r.status_code, 403)
                 self.assertEqual(r.json()['code'], 'ai_not_allowed')
                 self.assertNotIn('manage_url', r.json())
+                self.assertNotIn('manage_label', r.json())
 
     def test_aucune_500_ni_fuite_sur_reponse_imprevue(self):
         pannes = {
@@ -237,10 +258,46 @@ class VuesIATests(CasIA):
 
     def test_reglages_sans_appel_reseau(self):
         r = self.alice.get('/api/ai-settings/')
-        self.assertEqual(r.json(), {'provider': 'lab', 'label': 'IA du lab (Modal, sur votre compte)',
-                                    'manage_url': MANAGE_URL})
+        # v7 : plus de lien ici — l'état réel, la phrase et le lien viennent de /api/ai-status/.
+        self.assertEqual(r.json(), {'provider': 'lab', 'label': 'IA du lab (Modal, sur votre compte)'})
         self.assertEqual(self.reseau.appels, [])
         self.assertEqual(self.alice.put('/api/ai-settings/', {'provider': 'claude'}, format='json').status_code, 405)
+
+    def test_etat_ia_pret(self):
+        reseau = self.reseau_ia()
+        r = self.alice.get('/api/ai-status/')
+        self.assertEqual((r.status_code, r.json()), (200, {'ready': True, 'code': None, 'state': None}))
+        self.assertEqual(r['Cache-Control'], 'no-store')
+        (_, url, kw), = reseau.vers('hub')
+        self.assertEqual((url, kw['headers']), (URL_CLE, {'Authorization': f'Bearer {self.jeton_alice}'}))
+        self.assertSansSecret(r.content.decode())
+
+    def test_etat_ia_en_construction_et_budget(self):
+        cas = {
+            'building': (hub_409('not_ready', 'building'), 'not_ready', 'building', MANAGE_URL, 'Suivre la construction'),
+            'error': (hub_409('not_ready', 'error'), 'not_ready', 'error', MANAGE_URL, "Voir l'erreur et relancer"),
+            'budget': (hub_409('budget_reached'), 'budget', None, KEYS_URL, 'Voir ma consommation Modal'),
+        }
+        for nom, (rep, code, state, url, label) in cas.items():
+            with self.subTest(nom):
+                self.reseau_ia(hub=[rep])
+                r = self.alice.get('/api/ai-status/')
+                self.assertEqual(r.status_code, 200)
+                e = r.json()
+                self.assertEqual((e['ready'], e['code'], e['state'], e['manage_url'], e['manage_label']),
+                                 (False, code, state, url, label))
+                self.assertTrue(e['detail'])
+
+    def test_etat_ia_hub_injoignable_502_sans_fuite(self):
+        self.reseau_ia(hub=[requests.ConnectionError(f'{URL_CLE} refusé')])
+        r = self.alice.get('/api/ai-status/')
+        self.assertEqual((r.status_code, r.json()['code']), (502, 'ai_unavailable'))
+        self.assertSansSecret(r.content.decode())
+
+    def test_etat_ia_exige_une_connexion(self):
+        from rest_framework.test import APIClient
+        self.assertIn(APIClient().get('/api/ai-status/').status_code, (401, 403))
+        self.assertEqual(self.reseau.appels, [])
 
     def test_route_de_saisie_de_cle_retiree(self):
         self.assertEqual(self.alice.put('/api/ai-keys/', {'claude_key': 'sk-ant-api03-x'}, format='json').status_code, 404)
@@ -353,12 +410,25 @@ class TacheExtractionTests(CasIA):
         job = self._echec(hub=[hub_409('not_ready')])
         self.assertEqual(job.result['code'], 'ai_not_ready')
         self.assertEqual(job.result['manage_url'], MANAGE_URL)
+        self.assertEqual(job.result['manage_label'], "Activer l'IA de cette application")
         self.assertEqual(job.message, lab_ai._ERRORS['not_ready'][1])
+
+    def test_job_garde_l_etat_et_le_corps_entier(self):
+        """v7 : le job garde `as_dict()` (état, phrase, lien, libellé) : l'interface l'affiche tel quel."""
+        job = self._echec(hub=[hub_409('not_ready', 'building')])
+        self.assertEqual({k: v for k, v in job.result.items() if k != 'run_id'},
+                         lab_ai.LabAIError('not_ready', 'building').as_dict())
+        self.assertEqual(job.result['state'], 'building')
+        self.assertEqual(job.message, lab_ai.LabAIError('not_ready', 'building').detail)
+        job = self._echec(hub=[hub_409('budget_reached')])
+        self.assertEqual((job.result['code'], job.result['manage_url'], job.result['manage_label']),
+                         ('ai_budget', KEYS_URL, 'Voir ma consommation Modal'))
 
     def test_modele_qui_demarre_ai_warming(self):
         job = self._echec(modal=[Rep(503)])
         self.assertEqual(job.result['code'], 'ai_warming')
         self.assertNotIn('manage_url', job.result)
+        self.assertNotIn('manage_label', job.result)
 
     def test_pannes_imprevues(self):
         pannes = {

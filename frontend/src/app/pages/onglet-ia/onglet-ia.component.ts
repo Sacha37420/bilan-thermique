@@ -2,14 +2,16 @@ import { Component, ElementRef, ViewChild, computed, inject, signal } from '@ang
 import { ContexteBarComponent } from '../../components/contexte-bar/contexte-bar.component';
 import { DocumentsComponent } from '../../components/documents/documents.component';
 import { ContexteService } from '../../core/contexte.service';
+import { AiStatusBannerComponent } from '../../shared/lab-ai/ai-status-banner.component';
 import { IaClesComponent } from './ia-cles.component';
 import { IaImportParcComponent } from './ia-import-parc.component';
 
-/** Onglet IA (chantier bt-navigation) : clés et réglages, documents pour tout le parc, documents du bâtiment courant. */
+/** Onglet IA (chantier bt-navigation) : clés et réglages, documents pour tout le parc, documents du bâtiment courant.
+ *  Seul écran de l'app qui déclenche l'IA du lab : bandeau d'état en tête (chantier modal-ia, v7). */
 @Component({
   selector: 'app-onglet-ia',
   standalone: true,
-  imports: [ContexteBarComponent, DocumentsComponent, IaClesComponent, IaImportParcComponent],
+  imports: [AiStatusBannerComponent, ContexteBarComponent, DocumentsComponent, IaClesComponent, IaImportParcComponent],
   styles: [`.ancre { scroll-margin-top: var(--space-6); }`],
   template: `
     <section class="rf-page">
@@ -18,6 +20,8 @@ import { IaImportParcComponent } from './ia-import-parc.component';
       <h1>Lire les documents avec votre IA</h1>
       <p class="rf-sub">Votre IA lit les documents (DPE, audits, factures) et propose des valeurs pour la fiche des bâtiments.
         Elle ne calcule rien : chaque valeur n'entre dans une fiche que si vous l'acceptez.</p>
+
+      <app-ai-status-banner />
 
       <app-ia-cles />
 

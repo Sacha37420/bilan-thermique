@@ -7,11 +7,14 @@ import base64
 import json
 import logging
 import pickle
+import tempfile
 import traceback
+from pathlib import Path
 from unittest import mock
 
 import requests
 from django.test import SimpleTestCase, override_settings
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from api import lab_ai
 
@@ -22,6 +25,30 @@ KEY_URL = f'{HUB}/api/ai/essai/key'
 ATTACKER = 'https://ailleurs.example/vol'
 SECRETS = ('ws-SECRET-modal', 'wk-ID-modal', 'jeton-utilisateur', 'svc-secret', 'jeton-service',
            'texte confidentiel')
+
+AI = '/oauth-hub/ai?app=essai'
+KEYS = '/oauth-hub/keys'
+# Table du contrat (§ 9, I3 v7), recopiée à la lettre : (code, state) → (status, detail, url, label).
+TABLE = {
+    ('not_ready', None): (409, "L'IA de cette application n'est pas activée pour votre compte.",
+                          AI, "Activer l'IA de cette application"),
+    ('not_ready', 'building'): (409, "L'IA de cette application est en cours de construction dans "
+                                     "votre compte Modal : réessayez dans quelques minutes.",
+                                AI, 'Suivre la construction'),
+    ('not_ready', 'error'): (409, "La construction de l'IA de cette application a échoué.",
+                             AI, "Voir l'erreur et relancer"),
+    ('not_ready', 'stopping'): (409, "L'IA de cette application est en cours d'arrêt.",
+                                AI, 'Voir « Mes IA »'),
+    ('not_ready', 'outdated'): (409, "L'IA de cette application doit être mise à jour.",
+                                AI, "Mettre à jour l'IA"),
+    ('budget', None): (409, "Crédit Modal du mois presque épuisé : l'IA reprend le mois prochain.",
+                       KEYS, 'Voir ma consommation Modal'),
+    ('not_allowed', None): (403, "Cette application n'a pas accès à l'IA pour ce compte.", None, None),
+    ('warming', None): (503, 'Le modèle démarre, réessayez dans une minute.', None, None),
+    ('timeout', None): (504, "Le modèle n'a pas répondu à temps.", None, None),
+    ('unavailable', None): (502, "Le service d'IA est indisponible pour le moment.", None, None),
+    ('bad_response', None): (502, "Le service d'IA a rendu une réponse illisible.", None, None),
+}
 
 SETTINGS = dict(
     LAB_AI_APP='essai',
@@ -112,7 +139,8 @@ class LabAITests(SimpleTestCase):
                 self.run_with(net, fn, *args, **kwargs)
         exc = ctx.exception
         self.assertEqual((exc.code, exc.status), (code, status))
-        self.assertEqual(exc.detail, lab_ai._ERRORS[code][1])
+        self.assertEqual((exc.status, exc.detail, exc.manage_url, exc.manage_label),
+                         TABLE[(code, exc.state)])
         self.assertEqual(str(exc), exc.detail)
         self.assertNoSecret('\n'.join(logs.output) + exc.detail + str(exc.manage_url))
         self.assertNoSecret(''.join(traceback.format_exception(exc)))
@@ -183,14 +211,35 @@ class LabAITests(SimpleTestCase):
                                       'manage_url': '/oauth-hub/ai'})])
         exc = self.assertError(net, 'not_ready', 409, lab_ai.chat, [], user_token='jeton-utilisateur')
         self.assertEqual(exc.manage_url, '/oauth-hub/ai?app=essai')
+        self.assertIsNone(exc.state)
         self.assertEqual(net.of('modal'), [])
+
+    def test_hub_not_ready_selon_l_etat(self):
+        """Le `state` du 409 d'oauth-hub choisit la phrase et le texte du lien ; hors liste ⇒ None."""
+        cases = [('building', 'building'), ('error', 'error'), ('stopping', 'stopping'),
+                 ('outdated', 'outdated'), ('ready', None), ('inconnu', None), (42, None),
+                 (['building'], None), (None, None)]
+        for sent, expected in cases:
+            with self.subTest(state=sent):
+                net = FakeNet(hub=[Resp(409, {'code': 'not_ready', 'state': sent,
+                                              'manage_url': '/oauth-hub/ai'})])
+                exc = self.assertError(net, 'not_ready', 409, lab_ai.chat, [],
+                                       user_token='jeton-utilisateur')
+                self.assertEqual(exc.state, expected)
+
+    def test_hub_not_ready_sans_champ_state(self):
+        net = FakeNet(hub=[Resp(409, {'code': 'not_ready'})])
+        exc = self.assertError(net, 'not_ready', 409, lab_ai.chat, [], user_token='jeton-utilisateur')
+        self.assertIsNone(exc.state)
+        self.assertEqual(exc.manage_label, "Activer l'IA de cette application")
 
     def test_hub_budget(self):
         net = FakeNet(hub=[Resp(409, {'code': 'budget_reached', 'cost_month_usd': 28.4,
                                       'cap_usd': 28})])
         exc = self.assertError(net, 'budget', 409, lab_ai.chat, [], user_token='jeton-utilisateur')
-        self.assertEqual(exc.detail, 'Crédit Modal du mois presque épuisé.')
-        self.assertEqual(exc.manage_url, '/oauth-hub/ai?app=essai')
+        self.assertEqual(exc.manage_url, '/oauth-hub/keys')   # pas « Activer » : le remède est ailleurs
+        self.assertEqual(exc.manage_label, 'Voir ma consommation Modal')
+        self.assertIsNone(exc.state)
 
     def test_hub_409_inconnu(self):
         net = FakeNet(hub=[Resp(409, {'code': 'busy'})])
@@ -218,6 +267,8 @@ class LabAITests(SimpleTestCase):
         net = FakeNet(hub=[key_ok(endpoints={'chat': MODAL})])
         exc = self.assertError(net, 'not_ready', 409, lab_ai.image, 'chat', user_token='jeton-utilisateur')
         self.assertEqual(exc.manage_url, '/oauth-hub/ai?app=essai')
+        self.assertEqual(exc.state, 'outdated')
+        self.assertEqual(exc.manage_label, "Mettre à jour l'IA")
 
     # ── Modal ─────────────────────────────────────────────────────────────────
     def test_modal_503_puis_200(self):
@@ -384,9 +435,19 @@ class LabAITests(SimpleTestCase):
 
     def test_status(self):
         cases = [
-            ([key_ok()], {'ready': True, 'code': None}),
-            ([Resp(409, {'code': 'not_ready', 'state': 'building'})], {'ready': False, 'code': 'not_ready'}),
-            ([Resp(409, {'code': 'budget_reached'})], {'ready': False, 'code': 'budget'}),
+            ([key_ok()], {'ready': True, 'code': None, 'state': None}),
+            ([Resp(409, {'code': 'not_ready', 'state': 'building'})],
+             {'ready': False, 'code': 'not_ready', 'state': 'building',
+              'detail': TABLE[('not_ready', 'building')][1], 'manage_url': AI,
+              'manage_label': 'Suivre la construction'}),
+            ([Resp(409, {'code': 'not_ready', 'state': None})],
+             {'ready': False, 'code': 'not_ready', 'state': None,
+              'detail': TABLE[('not_ready', None)][1], 'manage_url': AI,
+              'manage_label': "Activer l'IA de cette application"}),
+            ([Resp(409, {'code': 'budget_reached'})],
+             {'ready': False, 'code': 'budget', 'state': None,
+              'detail': TABLE[('budget', None)][1], 'manage_url': KEYS,
+              'manage_label': 'Voir ma consommation Modal'}),
         ]
         for hub, expected in cases:
             with self.subTest(expected=expected):
@@ -404,14 +465,142 @@ class LabAITests(SimpleTestCase):
                            LAB_AI_TIMEOUT_S=None, KEYCLOAK_CLIENT_ID='mon-app'):
             self.assertEqual(lab_ai._app(), 'mon-app')
             self.assertEqual(lab_ai._hub_url(), 'http://oauth-hub-backend:8000')
-            self.assertEqual(lab_ai._wait_s(), 90.0)
-            self.assertEqual(lab_ai._timeout_s(), 120.0)
+            self.assertEqual(lab_ai._wait_s(), 55.0)
+            self.assertEqual(lab_ai._timeout_s(), 55.0)
 
     def test_toutes_les_erreurs(self):
-        expected = {'not_ready': 409, 'budget': 409, 'not_allowed': 403, 'warming': 503,
-                    'timeout': 504, 'unavailable': 502, 'bad_response': 502}
-        for code, status in expected.items():
-            exc = lab_ai.LabAIError(code)
-            self.assertEqual(exc.status, status)
-            again = pickle.loads(pickle.dumps(exc))
-            self.assertEqual((again.code, again.status, again.detail), (code, status, exc.detail))
+        """Table complète du contrat, `as_dict()`, et reconstruction (pickle, comme Celery)."""
+        for (code, state), (status, detail, url, label) in TABLE.items():
+            with self.subTest(code=code, state=state):
+                exc = lab_ai.LabAIError(code, state)
+                self.assertEqual((exc.code, exc.state, exc.status, exc.detail, exc.manage_url,
+                                  exc.manage_label), (code, state, status, detail, url, label))
+                self.assertEqual(exc.args, (code, state))
+                again = pickle.loads(pickle.dumps(exc))
+                self.assertIsInstance(again, lab_ai.LabAIError)
+                self.assertEqual(
+                    (again.code, again.state, again.status, again.detail, again.manage_url,
+                     again.manage_label), (code, state, status, detail, url, label))
+                expected = {'code': f'ai_{code}', 'detail': detail}
+                if url:
+                    expected.update(manage_url=url, manage_label=label)
+                if state:
+                    expected['state'] = state
+                self.assertEqual(exc.as_dict(), expected)
+                self.assertEqual(again.as_dict(), expected)
+
+    def test_etat_ignore_hors_not_ready(self):
+        self.assertIsNone(lab_ai.LabAIError('budget', 'building').state)
+        self.assertIsNone(lab_ai.LabAIError('not_ready', 'pas-un-etat').state)
+        self.assertIsNone(lab_ai.LabAIError('not_ready', ['building']).state)   # non hachable
+        self.assertIsNone(lab_ai.LabAIError('not_ready', {'a': 1}).state)
+        self.assertEqual(lab_ai.LabAIError('not_ready').manage_label,
+                         "Activer l'IA de cette application")
+
+    def test_un_seul_argument_reste_accepte(self):
+        """Compatibilité v6 : `LabAIError(code)` et un pickle v6 (`args = (code,)`)."""
+        exc = lab_ai.LabAIError('timeout')
+        self.assertEqual((exc.code, exc.state), ('timeout', None))
+        old = lab_ai.LabAIError.__new__(lab_ai.LabAIError)
+        old.args = ('not_ready',)
+        again = pickle.loads(pickle.dumps(old))
+        self.assertEqual((again.code, again.state, again.manage_url), ('not_ready', None, AI))
+
+
+class Utilisateur:
+    is_authenticated = True
+
+
+@override_settings(**SETTINGS)
+class StatusViewTests(SimpleTestCase):
+    """`GET /api/ai-status/` (`lab_ai.status_view`) — sans réseau."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        Path(self.dir.name, 'lab-ai.json').write_text('{}', encoding='utf-8')
+        base = override_settings(BASE_DIR=self.dir.name)
+        base.enable()
+        self.addCleanup(base.disable)
+
+    def call(self, net, token='jeton-utilisateur', user=Utilisateur(), no_store=True):
+        request = APIRequestFactory().get('/api/ai-status/')
+        if user is not None:
+            force_authenticate(request, user=user, token=token)
+        with mock.patch('api.lab_ai.requests.post', side_effect=net) as post:
+            response = lab_ai.status_view(request)
+        response.render()
+        if no_store:
+            self.assertEqual(response['Cache-Control'], 'no-store')
+        return response, post
+
+    def test_pret(self):
+        net = FakeNet(hub=[key_ok()])
+        response, _ = self.call(net)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content), {'ready': True, 'code': None, 'state': None})
+        (_, url, kw), = net.of('hub')
+        self.assertEqual(url, KEY_URL)
+        self.assertEqual(kw['headers'], {'Authorization': 'Bearer jeton-utilisateur'})
+        self.assertEqual(net.of('modal'), [])
+        self.assertNotIn('ws-SECRET-modal', response.content.decode())
+        self.assertNotIn('wk-ID-modal', response.content.decode())
+
+    def test_pas_pret_rend_200_avec_le_lien(self):
+        net = FakeNet(hub=[Resp(409, {'code': 'not_ready', 'state': 'error'})])
+        with self.assertLogs('api.lab_ai', level='WARNING'):
+            response, _ = self.call(net)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content), {
+            'ready': False, 'code': 'not_ready', 'state': 'error',
+            'detail': TABLE[('not_ready', 'error')][1], 'manage_url': AI,
+            'manage_label': "Voir l'erreur et relancer"})
+
+    def test_autre_erreur_rend_as_dict(self):
+        for hub, status, code in ((Resp(403), 403, 'not_allowed'), (Resp(500), 502, 'unavailable'),
+                                  (requests.ConnectionError(f'refus {KEY_URL}'), 502, 'unavailable')):
+            with self.subTest(code=code, status=status):
+                with self.assertLogs('api.lab_ai', level='WARNING'):
+                    response, _ = self.call(FakeNet(hub=[hub]))
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(json.loads(response.content),
+                                 {'code': f'ai_{code}', 'detail': TABLE[(code, None)][1]})
+                self.assertNotIn('faux-hub', response.content.decode())
+
+    def test_sans_lab_ai_json(self):
+        """Gabarit ou app sans IA déclarée : réponse propre, oauth-hub jamais appelé."""
+        Path(self.dir.name, 'lab-ai.json').unlink()
+        response, post = self.call(FakeNet())
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(json.loads(response.content),
+                         {'code': 'ai_not_allowed', 'detail': TABLE[('not_allowed', None)][1]})
+        post.assert_not_called()
+
+    @override_settings(LAB_AI_OAUTH_HUB_URL='', LAB_AI_APP='')
+    def test_sans_oauth_hub_configure(self):
+        """Réglages vides (gabarit) : défauts, jamais 500 ; oauth-hub injoignable ⇒ 502."""
+        with self.settings(KEYCLOAK_CLIENT_ID='mon-app'):
+            net = mock.Mock(side_effect=requests.ConnectionError('refus http://oauth-hub-backend:8000'))
+            with self.assertLogs('api.lab_ai', level='WARNING'):
+                response, post = self.call(net)
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(json.loads(response.content)['code'], 'ai_unavailable')
+        self.assertEqual(post.call_args.args[0], 'http://oauth-hub-backend:8000/api/ai/mon-app/key')
+
+    def test_jeton_qui_n_est_pas_une_chaine(self):
+        response, post = self.call(FakeNet(), token=None)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(json.loads(response.content)['code'], 'ai_not_allowed')
+        post.assert_not_called()
+
+    def test_sans_authentification(self):
+        # Refus de DRF (permission par défaut) avant la vue : pas notre réponse.
+        response, post = self.call(FakeNet(), user=None, no_store=False)
+        self.assertIn(response.status_code, (401, 403))
+        self.assertNotIn('ready', json.loads(response.content))
+        post.assert_not_called()
+
+    def test_get_seulement(self):
+        request = APIRequestFactory().post('/api/ai-status/')
+        force_authenticate(request, user=Utilisateur(), token='t')
+        self.assertEqual(lab_ai.status_view(request).status_code, 405)

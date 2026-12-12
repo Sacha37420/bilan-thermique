@@ -9,6 +9,7 @@ from . import views_mesures as vme
 from . import views_scenarios as vsc
 from .views_carte import AreaBuildingsView, AddPointsView
 from . import views_ia as via
+from . import lab_ai
 from . import views_reglages as vrg
 from . import mcp as mcp_views
 from .views_questionnaire import QuestionsView, QuestionnaireView
@@ -107,6 +108,7 @@ urlpatterns = [
     path('invitations/accepter/', vp.AcceptInvitationView.as_view()),
     # ── Refonte (Lot 21) : IA documentaire ──
     path('ai-settings/', via.AiSettingsView.as_view()),
+    path('ai-status/', lab_ai.status_view),
     path('batiments/<int:pk>/documents/', via.DocumentsView.as_view()),
     path('documents/<int:pk>/', via.DocumentDetailView.as_view()),
     path('documents/<int:pk>/estimation/', via.EstimateView.as_view()),

@@ -600,9 +600,9 @@ def calibrate_building(self, job_id, building_id, measurement_id, dataset_id=Non
 def extract_document(self, job_id, run_id):
     """Refonte (Lot 21) : lecture d'un document par l'IA du lab (chantier modal-ia), au nom de la personne qui
     l'a demandée — `on_behalf_of=job.owner_sub` (job.owner_sub == document.owner_sub, vérifié par la vue et
-    revérifié ici). Un échec de l'IA s'enregistre dans le job : statut ERROR, `result.code = ai_<code>`."""
+    revérifié ici). Un échec de l'IA s'enregistre dans le job : statut ERROR, `result` = `LabAIError.as_dict()`
+    (code `ai_<code>`, phrase, lien, libellé, état — l'interface l'affiche tel quel par `<app-ai-error>`)."""
     from . import documents, lab_ai
-    from .ai_errors import ai_error_body
     from .models import AIExtractionRun
     job = Job.objects.get(pk=job_id)
     run = AIExtractionRun.objects.select_related('document__building').get(pk=run_id)
@@ -629,7 +629,7 @@ def extract_document(self, job_id, run_id):
         job.save(update_fields=['result'])
         job.set_state(status=Job.DONE, progress=100, message=f'{len(props)} fait(s) proposé(s) : à valider.')
     except lab_ai.LabAIError as exc:
-        echec(exc.detail, {'run_id': run.pk, **ai_error_body(exc)})
+        echec(exc.detail, {'run_id': run.pk, **exc.as_dict()})
     except Exception as exc:  # noqa: BLE001 — message fixe, jamais le texte d'une exception réseau
         echec(str(exc) if isinstance(exc, documents.DocumentError) else 'Lecture impossible.')
 

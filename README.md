@@ -265,13 +265,12 @@ Toutes installées **dans les images Docker** (aucun script d'installation sur l
 | --- | --- | --- | --- |
 | Django, djangorestframework, drf-spectacular, django-cors-headers, python-decouple, gunicorn | API | BSD / MIT | ~15 Mo |
 | psycopg2-binary | PostgreSQL | LGPL | ~8 Mo |
-| PyJWT, cryptography | jetons Keycloak, coffre chiffré | MIT / Apache-2.0 | ~10 Mo |
+| PyJWT, cryptography | jetons Keycloak ; champ chiffré gardé pour les anciennes migrations (coffre d'IA retiré le 2026-12-12, modal-ia) | MIT / Apache-2.0 | ~10 Mo |
 | numpy, scipy | solveurs (FEM, N0, N1, sol) | BSD | ~90 Mo |
 | celery, redis | file de tâches | BSD / MIT | ~5 Mo |
 | trimesh, rtree, shapely, mapbox_earcut, embreex | géométrie, lancer de rayons | MIT / Apache-2.0 | ~40 Mo |
-| requests | appels open data | Apache-2.0 | <1 Mo |
+| requests | appels open data ; IA par `api/lab_ai.py` (Modal, oauth-hub), aucun paquet de fournisseur (`anthropic` retiré le 2026-12-12, modal-ia) | Apache-2.0 | <1 Mo |
 | laspy[lazrs], pyproj, triangle, pillow | LiDAR HD, projections, triangulation, orthophotos | BSD / MIT / usage non commercial (triangle) / HPND | ~60 Mo |
-| anthropic 1.13.0 (refonte, Lot 21) | SDK Claude pour l'extraction de documents, avec la clé de l'utilisateur | MIT | ~5 Mo |
 | pypdf 5.4.0 (refonte, Lot 21) | lecture du texte des PDF (pas d'OCR, D16) | BSD-3-Clause | ~1 Mo |
 | python-docx 1.1.2 (lot 35) | export Word | MIT | ~1 Mo |
 | onnxruntime, tokenizers, pycolmap | détection des baies, photogrammétrie (désactivée par défaut) | MIT / Apache-2.0 / BSD | ~150 Mo |
