@@ -598,24 +598,29 @@ def calibrate_building(self, job_id, building_id, measurement_id, dataset_id=Non
 
 @shared_task(bind=True)
 def extract_document(self, job_id, run_id):
-    """Refonte (Lot 21) : lecture d'un document par l'IA, avec la clé de la personne qui l'a demandée
-    (job.owner_sub == document.owner_sub, vérifié par la vue et revérifié ici)."""
-    from . import documents
-    from .ia import fournisseurs, registre
-    from .models import AIExtractionRun, AiKeyVault
+    """Refonte (Lot 21) : lecture d'un document par l'IA du lab (chantier modal-ia), au nom de la personne qui
+    l'a demandée — `on_behalf_of=job.owner_sub` (job.owner_sub == document.owner_sub, vérifié par la vue et
+    revérifié ici). Un échec de l'IA s'enregistre dans le job : statut ERROR, `result.code = ai_<code>`."""
+    from . import documents, lab_ai
+    from .ai_errors import ai_error_body
+    from .models import AIExtractionRun
     job = Job.objects.get(pk=job_id)
     run = AIExtractionRun.objects.select_related('document__building').get(pk=run_id)
     doc = run.document
+
+    def echec(msg, result=None):
+        run.status, run.message = 'ERROR', msg[:500]
+        run.save(update_fields=['status', 'message'])
+        if result is not None:
+            job.result = result
+            job.save(update_fields=['result'])
+        job.set_state(status=Job.ERROR, message=msg[:500])
+
     try:
         if not (job.owner_sub and job.owner_sub == run.owner_sub == doc.owner_sub):
             raise ValueError('owner')
         job.set_state(status=Job.RUNNING, progress=10, message='Lecture du document par l’IA…')
-        vault = AiKeyVault.objects.filter(owner_sub=job.owner_sub).first()
-        key = getattr(vault, registre.FOURNISSEURS[run.provider]['champ'], '') if vault else ''
-        if not key:
-            raise documents.DocumentError('Aucune clé configurée pour ce fournisseur (page « Intelligence artificielle »).')
-        rows, usage = documents.run_extraction(run.provider, key, run.model, doc.pages, run.pages_sent)
-        del key
+        rows, usage = documents.run_extraction(doc.pages, run.pages_sent, on_behalf_of=job.owner_sub)
         props = documents.make_proposals(run, doc.building, rows, doc.pages)
         run.tokens_input, run.tokens_output = usage['input_tokens'], usage['output_tokens']
         run.status, run.message = 'DONE', f'{len(props)} proposition(s)'
@@ -623,16 +628,10 @@ def extract_document(self, job_id, run_id):
         job.result = {'run_id': run.pk, 'proposals': len(props)}
         job.save(update_fields=['result'])
         job.set_state(status=Job.DONE, progress=100, message=f'{len(props)} fait(s) proposé(s) : à valider.')
-    except fournisseurs.ErreurFournisseur as exc:
-        msg = exc.message or 'Document trop long pour ce modèle : envoyez moins de pages.'
-        run.status, run.message = 'ERROR', msg[:500]
-        run.save(update_fields=['status', 'message'])
-        job.set_state(status=Job.ERROR, message=msg[:500])
-    except Exception as exc:  # noqa: BLE001 — message fixe, jamais la clé ni le texte d'une exception réseau
-        msg = str(exc) if isinstance(exc, documents.DocumentError) else 'Lecture impossible.'
-        run.status, run.message = 'ERROR', msg[:500]
-        run.save(update_fields=['status', 'message'])
-        job.set_state(status=Job.ERROR, message=msg[:500])
+    except lab_ai.LabAIError as exc:
+        echec(exc.detail, {'run_id': run.pk, **ai_error_body(exc)})
+    except Exception as exc:  # noqa: BLE001 — message fixe, jamais le texte d'une exception réseau
+        echec(str(exc) if isinstance(exc, documents.DocumentError) else 'Lecture impossible.')
 
 
 # Chantier bt-potentiels : tâches des secteurs « actions et bouquets » et « rendu », enregistrées avec celles-ci.

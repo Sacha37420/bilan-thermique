@@ -170,6 +170,7 @@ code, pre, .mono { font-family: var(--font-mono); }
 .rf-btn:disabled { opacity: .55; cursor: not-allowed; }
 .rf-btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-on); }
 .rf-btn.danger { color: var(--danger); }
+a.rf-btn { display: inline-flex; align-items: center; text-decoration: none; }
 .rf-btn.small { min-height: 44px; padding: 0 var(--space-3); font-size: var(--text-sm); }
 .rf-badge { display: inline-flex; align-items: center; gap: var(--space-1); padding: 2px var(--space-2); border-radius: var(--radius-full);
   font-family: var(--font-mono); font-size: var(--text-xs); border: 1px solid var(--border); white-space: nowrap; }

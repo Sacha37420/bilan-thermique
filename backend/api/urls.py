@@ -106,7 +106,6 @@ urlpatterns = [
     path('parcs/<int:pk>/invitations/', vp.InvitationsView.as_view()),
     path('invitations/accepter/', vp.AcceptInvitationView.as_view()),
     # ── Refonte (Lot 21) : IA documentaire ──
-    path('ai-keys/', via.AiKeysView.as_view()),
     path('ai-settings/', via.AiSettingsView.as_view()),
     path('batiments/<int:pk>/documents/', via.DocumentsView.as_view()),
     path('documents/<int:pk>/', via.DocumentDetailView.as_view()),

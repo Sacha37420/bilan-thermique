@@ -11,6 +11,10 @@ L'app fonctionne **sans** ces changements : la partie concernée est désactivé
 
 ## DL-1 — Variables `.env` à poser par `env_set` (moteur)
 
+> **`VAULT_ENCRYPTION_KEY` sans objet depuis le chantier modal-ia (2026-12-12)** : le coffre des clés d'IA
+> (`AiKeyVault`) et `/api/ai-keys/` sont retirés ; l'IA passe par l'IA du lab (Modal, par oauth-hub). La clé
+> n'est plus lue par aucun modèle ; sa ligne du `.env` peut être retirée.
+
 > **Appliquée le 2026-11-15.** `VAULT_ENCRYPTION_KEY` générée dans le conteneur et posée par
 > `scripts/app-env.sh set` (valeur passée sur l'entrée standard, jamais affichée), puis
 > `scripts/app-restart.sh bilan-thermique` (mêmes images) : `vault_open()` rend `True`.

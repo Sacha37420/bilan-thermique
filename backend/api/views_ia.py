@@ -1,14 +1,18 @@
-"""Intelligence artificielle sur le compte de l'utilisateur (Lot 21, refonte — § B8).
+"""Intelligence artificielle du lab sur le compte de l'utilisateur (Lot 21, refonte — § B8 ; chantier modal-ia).
 
-GET/PUT /api/ai-keys/        « configurée : oui/non » seulement ; chaîne vide = suppression ; sk-ant-oat… refusé
-GET/PUT /api/ai-settings/    fournisseurs, modèles, préférences (sur le serveur, jamais dans le navigateur)
+GET /api/ai-settings/        l'IA de l'app : celle du lab (Modal, par oauth-hub), lien « Activer » (aucun appel réseau)
 GET/POST /api/batiments/<id>/documents/        dépôt (multipart `file`), lecture locale ; XML DPE → propositions sans IA
 DELETE /api/documents/<id>/
-POST /api/documents/<id>/estimation/           {provider, model?, pages?} → pages et jetons estimés, avant envoi
-POST /api/documents/<id>/extraire/             {provider, model?, pages?, confirm: true} → job (clé de l'appelant)
+POST /api/documents/<id>/estimation/           {pages?} → pages et jetons estimés, avant envoi ; IA pas prête ⇒ ai_<code>
+POST /api/documents/<id>/extraire/             {pages?, confirm: true} → job (compte Modal de l'appelant)
 GET  /api/batiments/<id>/propositions/
 POST /api/propositions/<id>/decision/          {decision: acceptee|rejetee}
-Formes de réponse des clés et réglages : celles d'App Builder (`0ff4e4e`), identité par le `sub`.
+
+Chantier modal-ia (I4) : Claude, Mistral et Albert sont retirés, ainsi que le coffre des clés (`AiKeyVault`) et sa
+route de saisie `/api/ai-keys/` (seule route retirée : son modèle disparaît). `PUT /api/ai-settings/` (choix du
+fournisseur et du modèle) disparaît avec lui : un seul modèle sert l'app (`lab-ai.json`). Une erreur de l'IA rend
+`{"code": "ai_<code>", "detail", "manage_url"?}` avec le statut de `LabAIError` (api/ai_errors.py), jamais 500.
+Le champ `provider` éventuellement envoyé par un ancien client est ignoré.
 """
 
 from django.conf import settings
@@ -19,114 +23,35 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import access, documents, facts, storage_client, tasks
-from .ia import catalogue as catalogue_ia
-from .ia import registre
-from .models import AIExtractionRun, AiKeyVault, BuildingDocument, FactProposal, Job
+from . import access, documents, facts, lab_ai, storage_client, tasks
+from .ai_errors import ai_error_response
+from .models import AIExtractionRun, BuildingDocument, FactProposal, Job
 from .serializers import JobSerializer
 
-_VAULT_FIELDS = {f['champ']: p for p, f in registre.FOURNISSEURS.items()}
-_KEY_MAX_LEN = 512
+PROVIDER = 'lab'
+PROVIDER_LABEL = 'IA du lab (Modal, sur votre compte)'
 
 
-def vault_open():
-    return bool(settings.VAULT_ENCRYPTION_KEY)
-
-
-def key_of(sub, provider):
-    v = AiKeyVault.objects.filter(owner_sub=sub).first() if sub else None
-    f = registre.FOURNISSEURS.get(provider)
-    return (getattr(v, f['champ'], '') if (v and f) else '') or ''
-
-
-class AiKeysView(APIView):
-    def get(self, request):
-        v = AiKeyVault.objects.filter(owner_sub=access.sub_of(request)).first() if vault_open() else None
-        return Response({**{f'{c}_configured': bool(v and getattr(v, c)) for c in _VAULT_FIELDS}, 'vault': vault_open()})
-
-    def put(self, request):
-        sub = access.sub_of(request)
-        if not vault_open():
-            return Response({'error': 'Coffre non configuré sur ce serveur (VAULT_ENCRYPTION_KEY).', 'code': 'vault_closed'},
-                            status=status.HTTP_503_SERVICE_UNAVAILABLE)
-        if not sub:
-            return Response({'error': 'Jeton sans identifiant (sub).'}, status=status.HTTP_403_FORBIDDEN)
-        d = request.data if isinstance(request.data, dict) else None
-        if not d or set(d) - set(_VAULT_FIELDS):
-            return Response({'error': 'Corps attendu : {"claude_key": "…"}, {"mistral_key": "…"} et/ou {"albert_key": "…"}.'},
-                            status=status.HTTP_400_BAD_REQUEST)
-        values = {}
-        for champ, val in d.items():
-            if not isinstance(val, str):
-                return Response({'error': f'{champ} : une chaîne est attendue.'}, status=status.HTTP_400_BAD_REQUEST)
-            val = val.strip()
-            if len(val) > _KEY_MAX_LEN or any(c.isspace() or not c.isprintable() for c in val):
-                return Response({'error': f'{champ} : clé mal formée.'}, status=status.HTTP_400_BAD_REQUEST)
-            if val.startswith('sk-ant-oat'):
-                return Response({'error': "Jeton d'abonnement Claude : utilisez-le dans Claude Code, relié au serveur MCP "
-                                          "de bilan-thermique, pas ici. Ce coffre attend une clé d'API (sk-ant-api…).",
-                                 'code': 'oauth_token_refused'}, status=status.HTTP_400_BAD_REQUEST)
-            values[champ] = val
-        v, _ = AiKeyVault.objects.get_or_create(owner_sub=sub)
-        for champ, val in values.items():
-            setattr(v, champ, val)
-        v.save()
-        return Response(status=status.HTTP_204_NO_CONTENT)
+def manage_url():
+    return f'/oauth-hub/ai?app={settings.LAB_AI_APP}'
 
 
 class AiSettingsView(APIView):
-    def _models(self, sub):
-        out = {}
-        for p, f in registre.FOURNISSEURS.items():
-            k = key_of(sub, p) if (f.get('catalogue') == 'dynamique' and vault_open()) else ''
-            out[p] = catalogue_ia.modeles(p, k) if k else registre.modeles_fixes(p)
-        return out
-
-    def _state(self, sub, models=None):
-        models = models or self._models(sub)
-        v = AiKeyVault.objects.filter(owner_sub=sub).first() if (sub and vault_open()) else None
-        conf = {p: bool(v and getattr(v, f['champ'])) for p, f in registre.FOURNISSEURS.items()}
-        chosen = v.preferred_models if v and isinstance(v.preferred_models, dict) else {}
-        per = {}
-        for p in registre.FOURNISSEURS:
-            ids = {m['id'] for m in models[p]}
-            m = chosen.get(p)
-            per[p] = m if isinstance(m, str) and m in ids else registre.MODELE_PAR_DEFAUT[p]
-        pref = v.preferred_provider if v else ''
-        if not registre.fournisseur_existe(pref):
-            pref = next((p for p, ok in conf.items() if ok), 'claude')
-        return {'providers': [{'id': p, 'label': f['label'], 'help': f['aide'], 'configured': conf[p],
-                               'default_model': registre.MODELE_PAR_DEFAUT[p], 'models': models[p]}
-                              for p, f in registre.FOURNISSEURS.items()],
-                'preferences': {'provider': pref, 'models': per}, 'vault': vault_open()}
+    """Ce que l'interface affiche de l'IA de l'app. Ne demande rien à oauth-hub (l'état réel est vérifié à
+    l'estimation et à l'envoi)."""
 
     def get(self, request):
-        return Response(self._state(access.sub_of(request)))
+        return Response({'provider': PROVIDER, 'label': PROVIDER_LABEL, 'manage_url': manage_url()})
 
-    def put(self, request):
-        sub = access.sub_of(request)
-        d = request.data if isinstance(request.data, dict) else None
-        if not d or set(d) - {'provider', 'models'}:
-            return Response({'error': 'Corps attendu : {"provider": "…"} et/ou {"models": {…}}.'}, status=status.HTTP_400_BAD_REQUEST)
-        if not vault_open() or not sub:
-            return Response({'error': 'Coffre non configuré sur ce serveur.', 'code': 'vault_closed'},
-                            status=status.HTTP_503_SERVICE_UNAVAILABLE)
-        models = self._models(sub)
-        if 'provider' in d and not registre.fournisseur_existe(d['provider']):
-            return Response({'error': 'Fournisseur inconnu.'}, status=status.HTTP_400_BAD_REQUEST)
-        choice = d.get('models', {})
-        if not isinstance(choice, dict):
-            return Response({'error': 'models : objet attendu.'}, status=status.HTTP_400_BAD_REQUEST)
-        for p, m in choice.items():
-            if not registre.fournisseur_existe(p) or not isinstance(m, str) or m not in {x['id'] for x in models[p]}:
-                return Response({'error': 'Modèle non proposé pour ce fournisseur.'}, status=status.HTTP_400_BAD_REQUEST)
-        v, _ = AiKeyVault.objects.get_or_create(owner_sub=sub)
-        if 'provider' in d:
-            v.preferred_provider = d['provider']
-        if choice:
-            v.preferred_models = {**(v.preferred_models or {}), **choice}
-        v.save()
-        return Response(self._state(sub, models))
+
+def ia_prete(request):
+    """Lancement anticipé : l'IA de l'app est-elle prête pour l'appelant ? Lève `LabAIError` sinon
+    (`not_ready`/`budget` compris)."""
+    if not request.auth or not isinstance(request.auth, str):
+        raise lab_ai.LabAIError('not_ready')
+    etat = lab_ai.status(user_token=request.auth)
+    if not etat.get('ready'):
+        raise lab_ai.LabAIError(etat.get('code') or 'not_ready')
 
 
 def _doc(d):
@@ -199,32 +124,32 @@ class DocumentDetailView(APIView):
 
 
 def _params(request, d):
-    provider = request.data.get('provider')
-    if not registre.fournisseur_existe(provider):
-        raise documents.DocumentError('Fournisseur inconnu.')
-    model = request.data.get('model') or registre.MODELE_PAR_DEFAUT[provider]
     pages = request.data.get('pages')
     if pages is not None and (not isinstance(pages, list) or not all(isinstance(i, int) for i in pages)):
         raise documents.DocumentError('Pages : liste de numéros.')
     idx = documents.pages_to_send(d.pages, pages)
     if not idx:
         raise documents.DocumentError('Aucune page avec du texte à envoyer (document scanné : lecture par image non prise en charge).')
-    return provider, model, idx
+    return idx
 
 
 class EstimateView(APIView):
     def post(self, request, pk):
         d = _my_doc(request, pk)
         try:
-            provider, model, idx = _params(request, d)
+            idx = _params(request, d)
         except documents.DocumentError as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-        fiche = registre.modele(provider, model)
+        try:
+            ia_prete(request)
+        except lab_ai.LabAIError as exc:
+            return ai_error_response(exc)
         est = documents.estimate(d.pages, idx)
-        return Response({'provider': provider, 'provider_label': registre.FOURNISSEURS[provider]['label'], 'model': model,
-                         'pages': idx, 'tokens_estimated': est, 'fits': est < fiche['context_window'],
-                         'key_configured': bool(vault_open() and key_of(access.sub_of(request), provider)),
-                         'warning': 'Le texte de ces pages sera envoyé au fournisseur, avec votre clé et sur votre compte.'})
+        return Response({'provider': PROVIDER, 'provider_label': PROVIDER_LABEL, 'model': '',
+                         'pages': idx, 'tokens_estimated': est,
+                         'fits': est < documents.CONTEXT_TOKENS - documents.MAX_OUTPUT_TOKENS,
+                         'key_configured': True,
+                         'warning': 'Le texte de ces pages sera envoyé à l’IA du lab, sur votre compte Modal.'})
 
 
 class ExtractView(APIView):
@@ -237,14 +162,16 @@ class ExtractView(APIView):
             return Response({'detail': 'Confirmation attendue (voir l’estimation avant envoi).', 'code': 'confirm'},
                             status=status.HTTP_400_BAD_REQUEST)
         try:
-            provider, model, idx = _params(request, d)
+            idx = _params(request, d)
         except documents.DocumentError as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-        if not (vault_open() and key_of(sub, provider)):
-            return Response({'detail': 'Aucune clé configurée pour ce fournisseur (page « Intelligence artificielle »).',
-                             'code': 'no_key'}, status=status.HTTP_400_BAD_REQUEST)
-        run = AIExtractionRun.objects.create(document=d, owner_sub=sub, provider=provider, model=model, pages_sent=idx,
+        try:
+            ia_prete(request)
+        except lab_ai.LabAIError as exc:
+            return ai_error_response(exc)
+        run = AIExtractionRun.objects.create(document=d, owner_sub=sub, provider=PROVIDER, model='', pages_sent=idx,
                                              tokens_estimated=documents.estimate(d.pages, idx))
+        # La tâche paie avec le compte de `job.owner_sub` (on_behalf_of) : le `sub` de l'appelant, mémorisé ici.
         job = Job.objects.create(kind='extract_document', params={'document_id': d.pk, 'run_id': run.pk}, owner_sub=sub)
         tasks.extract_document.delay(job.id, run.pk)
         return Response({**JobSerializer(job).data, 'run_id': run.pk}, status=status.HTTP_202_ACCEPTED)

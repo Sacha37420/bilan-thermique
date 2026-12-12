@@ -83,7 +83,10 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+    # sso-net : Keycloak interne (jeton du compte de service bilan-thermique-admin) ; dev-net : oauth-hub-backend —
+    # la tâche extract_document appelle l'IA du lab au nom de l'auteur (chantier modal-ia).
     networks:
+      - sso-net
       - dev-net
       - bilan-thermique-net
       - bilan-thermique-rendu-net
