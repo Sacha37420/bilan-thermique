@@ -6,11 +6,13 @@ pypdf) → avertissement avant tout envoi (fournisseur, pages, jetons estimés) 
 plausible, extrait retrouvé dans le texte source, cohérence) → **validation humaine** : une
 proposition acceptée devient un fait de méthode `document`, avec la page et l'extrait cités.
 
-L'IA tourne avec la clé de la personne qui demande, pour ses propres documents, jamais une autre ;
-elle ne calcule rien, elle lit.
+L'IA est celle du lab (Modal, par oauth-hub — chantier modal-ia) et tourne sur le compte de la personne qui
+demande, pour ses propres documents, jamais une autre ; elle ne calcule rien, elle lit.
 """
 
 import io
+import json
+import math
 import re
 import time
 import unicodedata
@@ -214,54 +216,67 @@ def document_text(pages, idx):
     return '\n\n'.join(f'=== page {i} ===\n{pages[i - 1]}' for i in idx)
 
 
+# Fenêtre de contexte prudente des modèles de l'IA du lab (≤ 8 B, L4 — contrat modal-ia D3-a) : le modèle
+# exact est choisi au catalogue d'oauth-hub, pas ici. Au-delà, l'estimation déconseille l'envoi.
+CONTEXT_TOKENS = 32_000
+MAX_OUTPUT_TOKENS = 4_096
+_OCTETS_PAR_JETON = 3
+
+
+def estimer_jetons(texte) -> int:
+    if not texte:
+        return 0
+    return math.ceil(len(str(texte).encode('utf-8')) / _OCTETS_PAR_JETON)
+
+
 def estimate(pages, idx):
-    from .ia import registre
-    return registre.estimer_jetons(SYSTEM + keys_prompt() + document_text(pages, idx)) + 2000
+    return estimer_jetons(SYSTEM + keys_prompt() + document_text(pages, idx)) + 2000
 
 
-def run_extraction(provider, key, model_id, pages, idx, clock=time.monotonic):
-    """Boucle bornée (MAX_CALLS appels, LOOP_SECONDS) avec l'outil `proposer_faits`.
-    Rend ([(clé, valeur, page, extrait)], usage). Lève ia.fournisseurs.ErreurFournisseur (message fixe)."""
-    from .ia import fournisseurs, registre
-    fiche = registre.modele(provider, model_id)
-    stable = SYSTEM + '\n\n' + keys_prompt()
-    variable = 'Réponds en appelant proposer_faits ; termine par une phrase courte quand tu as fini.'
-    messages = [{'role': 'user', 'content': 'Document :\n\n' + document_text(pages, idx)}]
+TOOLS = [{'type': 'function', 'function': {'name': 'proposer_faits', 'description': TOOL_DESC, 'parameters': TOOL_SCHEMA}}]
+
+
+def run_extraction(pages, idx, *, on_behalf_of, clock=time.monotonic):
+    """Boucle bornée (MAX_CALLS appels, LOOP_SECONDS) avec l'outil `proposer_faits`, par l'IA du lab
+    (`lab_ai.chat`, compte Modal de `on_behalf_of` — le `sub` de l'auteur, contrat modal-ia D1).
+    Rend ([(clé, valeur, page, extrait)], usage). Lève `lab_ai.LabAIError` (phrase fixe)."""
+    from . import lab_ai
+    messages = [
+        {'role': 'system', 'content': SYSTEM + '\n\n' + keys_prompt()
+            + '\n\nRéponds en appelant proposer_faits ; termine par une phrase courte quand tu as fini.'},
+        {'role': 'user', 'content': 'Document :\n\n' + document_text(pages, idx)},
+    ]
     rows, usage = [], {'input_tokens': 0, 'output_tokens': 0}
     t0 = clock()
-    client = fournisseurs.client_anthropic(key) if provider == 'claude' else None
-    if provider == 'claude':
-        tools = [{'name': 'proposer_faits', 'description': TOOL_DESC, 'input_schema': TOOL_SCHEMA}]
-    else:
-        tools = [{'type': 'function', 'function': {'name': 'proposer_faits', 'description': TOOL_DESC, 'parameters': TOOL_SCHEMA}}]
     for _ in range(MAX_CALLS):
-        left = LOOP_SECONDS - (clock() - t0)
-        if left <= 5:
+        if LOOP_SECONDS - (clock() - t0) <= 5:
             break
-        if provider == 'claude':
-            r = fournisseurs.appeler_anthropic(client, fiche, stable, variable, messages, tools, registre.sortie(fiche), left)
-        else:
-            r = fournisseurs.appeler_openai(provider, key, fiche, stable, variable, messages, tools, registre.sortie(fiche), left)
-        usage['input_tokens'] += r.usage.get('input_tokens', 0)
-        usage['output_tokens'] += r.usage.get('output_tokens', 0)
-        if r.arret == 'refus':
-            break
+        r = lab_ai.chat(messages, tools=TOOLS, tool_choice='auto', max_tokens=MAX_OUTPUT_TOKENS,
+                        on_behalf_of=on_behalf_of)
+        u = r.get('usage') or {}
+        usage['input_tokens'] += u.get('prompt_tokens') or 0
+        usage['output_tokens'] += u.get('completion_tokens') or 0
+        appels = r.get('tool_calls') or []
         results = []
-        for a in r.appels:
-            if a.nom != 'proposer_faits' or a.illisible or not isinstance(a.entree, dict):
-                results.append((a.id, a.nom, 'Appel illisible : renvoie {"faits": [...]}.', True))
+        for a in appels:
+            entree = a.get('arguments')
+            faits = entree.get('faits') if isinstance(entree, dict) else None
+            if a.get('name') != 'proposer_faits' or not isinstance(faits, list):
+                results.append((a.get('id'), 'Appel illisible : renvoie {"faits": [...]}.'))
                 continue
             got = 0
-            for f in a.entree.get('faits') or []:
+            for f in faits:
                 if isinstance(f, dict):
                     rows.append((f.get('cle'), f.get('valeur'), f.get('page'), f.get('extrait')))
                     got += 1
-            results.append((a.id, a.nom, f'{got} fait(s) reçu(s).', False))
-        if not r.appels or r.arret != 'outils':
+            results.append((a.get('id'), f'{got} fait(s) reçu(s).'))
+        if not appels or r.get('finish_reason') != 'tool_calls':
             break
-        messages.append(r.message_assistant)
-        if provider == 'claude':
-            messages.append(fournisseurs.resultats_anthropic(results))
-        else:
-            messages += fournisseurs.resultats_mistral(results)
+        # Tour suivant au format OpenAI : le message de l'assistant (appels rejoués tels quels), puis un
+        # message `tool` par appel.
+        messages.append({'role': 'assistant', 'content': r.get('content') or '', 'tool_calls': [
+            {'id': a.get('id'), 'type': 'function',
+             'function': {'name': a.get('name'), 'arguments': json.dumps(a.get('arguments'), ensure_ascii=False)}}
+            for a in appels]})
+        messages += [{'role': 'tool', 'tool_call_id': i, 'content': contenu} for i, contenu in results]
     return rows, usage

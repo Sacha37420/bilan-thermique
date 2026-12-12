@@ -1,7 +1,5 @@
 from django.db import models
 
-from .fields import EncryptedTextField
-
 
 class Department(models.Model):
     """Département ou équipe de l'organisation."""
@@ -572,23 +570,6 @@ class Measurement(models.Model):
         ordering = ['-created_at']
 
 
-class AiKeyVault(models.Model):
-    """Coffre des clés d'IA d'une personne (refonte, Lot 21 — même forme qu'App Builder `0ff4e4e`).
-    Écart volontaire : l'identité est le `sub` Keycloak, pas l'email. Les clés sont chiffrées
-    (`VAULT_ENCRYPTION_KEY`) et ne servent qu'aux demandes de leur propriétaire."""
-
-    owner_sub = models.CharField(max_length=64, unique=True)
-    claude_key = EncryptedTextField(blank=True, default='')
-    mistral_key = EncryptedTextField(blank=True, default='')
-    albert_key = EncryptedTextField(blank=True, default='')
-    preferred_provider = models.CharField(max_length=20, blank=True, default='')
-    preferred_models = models.JSONField(default=dict, blank=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = 'ai_key_vault'
-
-
 class BuildingDocument(models.Model):
     """Document d'un bâtiment (DPE XML ou PDF, audit, facture…) — donnée personnelle de son auteur.
     L'original va dans `storage` (espace de la personne) quand c'est possible ; ici, seul le texte lu."""
@@ -612,7 +593,7 @@ class AIExtractionRun(models.Model):
 
     document = models.ForeignKey(BuildingDocument, on_delete=models.CASCADE, related_name='runs')
     owner_sub = models.CharField(max_length=64)
-    provider = models.CharField(max_length=20)          # local | claude | mistral | albert | mcp
+    provider = models.CharField(max_length=20)          # local | lab | mcp (anciens : claude | mistral | albert)
     model = models.CharField(max_length=100, blank=True)
     pages_sent = models.JSONField(default=list, blank=True)
     tokens_estimated = models.PositiveIntegerField(default=0)

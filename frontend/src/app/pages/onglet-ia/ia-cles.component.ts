@@ -1,10 +1,11 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DatePipe } from '@angular/common';
 import { RefonteApiService } from '../../core/refonte-api.service';
-import { IaReglages, McpInfo, McpTok, Fournisseur } from './ia.types';
+import { IaReglages, McpInfo, McpTok } from './ia.types';
 
-/** Onglet IA › clés et réglages (repris de l'ancienne page IA, Lot 21) : clés chiffrées sur le serveur, jamais renvoyées. */
+/** Onglet IA › votre IA : l'IA du lab (Modal, par oauth-hub — chantier modal-ia ; plus aucune clé saisie ici) et les
+ *  jetons personnels du serveur MCP (Claude Code, Mistral Vibe), inchangés. */
 @Component({
   selector: 'app-ia-cles',
   standalone: true,
@@ -20,41 +21,13 @@ import { IaReglages, McpInfo, McpTok, Fournisseur } from './ia.types';
   `],
   template: `
     <section class="rf-card" aria-labelledby="ia-cles">
-      <div class="rf-card-head"><h2 id="ia-cles">1. Vos clés et réglages</h2></div>
-      @if (absent()) {
-        <p class="rf-error" role="alert">Les réglages IA sont indisponibles sur ce serveur.</p>
-      } @else if (reglages(); as s) {
-        <p class="etat" role="status">{{ etat() }}</p>
-        <p class="rf-hint">L'IA lit les documents d'un bâtiment (DPE, audit, factures) et <strong>propose</strong> des valeurs, que vous
-          validez une à une. Elle ne calcule jamais la physique. Chaque clé est la vôtre : chiffrée sur le serveur, jamais renvoyée
-          au navigateur, jamais utilisée pour quelqu'un d'autre.</p>
-        @if (error()) { <p class="rf-error" role="alert">{{ error() }}</p> }
-        @if (ok()) { <p class="rf-ok" role="status">{{ ok() }}</p> }
-        @if (!s.vault) { <p class="rf-error">Le coffre n'est pas configuré sur ce serveur : aucune clé ne peut être enregistrée pour l'instant.</p> }
-
-        @for (p of s.providers; track p.id) {
-          <div class="fourn">
-            <h3>{{ p.label }}
-              <span [class]="'rf-badge ' + (p.configured ? 'm-mesure' : 'm-defaut')">{{ p.configured ? 'clé configurée' : 'aucune clé' }}</span>
-              @if (s.preferences.provider === p.id) { <span class="rf-badge m-declare">utilisée par défaut</span> }</h3>
-            <div class="rf-row">
-              <label class="rf-field grow"><span>{{ p.configured ? 'Remplacer la clé' : 'Clé d’API' }}</span>
-                <input type="password" autocomplete="off" [(ngModel)]="cles[p.id]" [attr.aria-label]="'Clé ' + p.label" [disabled]="!s.vault"></label>
-              <button type="button" class="rf-btn primary" (click)="poserCle(p, cles[p.id] || '')" [disabled]="!cles[p.id] || !s.vault">Enregistrer</button>
-              @if (p.configured) { <button type="button" class="rf-btn danger" (click)="poserCle(p, '')">Supprimer la clé</button> }
-            </div>
-            <div class="rf-row">
-              <label class="rf-field grow"><span>Modèle</span>
-                <select [ngModel]="s.preferences.models[p.id]" (ngModelChange)="preferer(p.id, $event)" [attr.aria-label]="'Modèle ' + p.label" [disabled]="!s.vault">
-                  @for (m of p.models; track m.id) { <option [value]="m.id">{{ m.label }}</option> }</select></label>
-              @if (s.preferences.provider !== p.id && p.configured) {
-                <button type="button" class="rf-btn" (click)="preferer(p.id, s.preferences.models[p.id])">Utiliser par défaut</button>
-              }
-            </div>
-            <details><summary>Où obtenir une clé</summary><p class="rf-hint">{{ p.help }}</p></details>
-          </div>
-        }
-
+      <div class="rf-card-head"><h2 id="ia-cles">1. Votre IA</h2></div>
+      <p class="etat">L'IA de bilan-thermique est celle du lab : un modèle ouvert, sur <strong>votre</strong> compte Modal.</p>
+      <p class="rf-hint">L'IA lit les documents d'un bâtiment (DPE, audit, factures) et <strong>propose</strong> des valeurs, que vous
+        validez une à une. Elle ne calcule jamais la physique. Elle tourne sur votre compte Modal, que vous activez une fois pour
+        cette application dans oauth-hub ; aucune clé n'est saisie ni gardée ici.</p>
+      <p><a class="rf-btn primary" [href]="manageUrl()">Activer l'IA de cette application</a></p>
+      @if (error()) { <p class="rf-error" role="alert">{{ error() }}</p> }
         <div class="fourn">
           <h3>Avec votre abonnement : Claude Code ou Mistral Vibe</h3>
           <p class="rf-hint">Reliez votre assistant à l'app avec un jeton personnel : il lit la fiche, les résultats et les documents,
@@ -87,25 +60,20 @@ import { IaReglages, McpInfo, McpTok, Fournisseur } from './ia.types';
           }
           @if (info(); as i) {
             <details><summary>Détails techniques : commandes de connexion</summary>
-              <p class="rf-hint">Un jeton d'abonnement Claude (<code>sk-ant-oat…</code>) n'est pas accepté comme clé : les conditions
-                d'Anthropic le réservent à Claude Code. Passez par le serveur MCP de l'app ci-dessous.</p>
               <p class="rf-hint">Adresse du serveur : <code class="long">{{ i.url }}</code></p>
               <p class="rf-hint">Claude Code :</p><pre class="rf-code">{{ avecJeton(i.claude) }}</pre>
               <p class="rf-hint">Mistral Vibe :</p><pre class="rf-code">{{ avecJeton(i.vibe) }}</pre>
             </details>
           }
         </div>
-      } @else { <p class="rf-hint">Chargement…</p> }
     </section>
   `,
 })
 export class IaClesComponent implements OnInit {
   private rf = inject(RefonteApiService);
-  reglages = signal<IaReglages | null>(null);
-  absent = signal(false);
-  cles: Record<string, string> = {};
+  /** Lien vers « Mes IA » d'oauth-hub (chemin absolu de l'origine du lab ; jamais d'appel à oauth-hub d'ici). */
+  manageUrl = signal('/oauth-hub/ai?app=bilan-thermique');
   error = signal('');
-  ok = signal('');
   jetons = signal<McpTok[]>([]);
   info = signal<McpInfo | null>(null);
   nouveauJeton = signal('');
@@ -113,19 +81,10 @@ export class IaClesComponent implements OnInit {
   tokPortee = 'lire';
   tokJours = 30;
 
-  etat = computed(() => {
-    const s = this.reglages();
-    if (!s) return '';
-    const ok = s.providers.filter(p => p.configured).map(p => p.label);
-    if (!ok.length) return 'Aucune clé configurée : l\'IA ne peut pas encore lire vos documents (les XML de DPE se lisent sans IA).';
-    const def = s.providers.find(p => p.id === s.preferences.provider);
-    return `Clé configurée : ${ok.join(', ')}` + (def ? ` — utilisée par défaut : ${def.label}.` : '.');
-  });
-
   ngOnInit(): void { this.charger(); this.chargerJetons(); }
 
   charger(): void {
-    this.rf.get<IaReglages>('/ai-settings/').subscribe({ next: s => this.reglages.set(s), error: () => this.absent.set(true) });
+    this.rf.get<IaReglages>('/ai-settings/').subscribe({ next: s => { if (s?.manage_url) this.manageUrl.set(s.manage_url); } });
   }
 
   chargerJetons(): void {
@@ -145,19 +104,4 @@ export class IaClesComponent implements OnInit {
   }
 
   avecJeton(cmd: string): string { return this.nouveauJeton() ? cmd.replace('<JETON>', this.nouveauJeton()) : cmd; }
-
-  poserCle(p: Fournisseur, valeur: string): void {
-    this.error.set(''); this.ok.set('');
-    this.rf.put(`/ai-keys/`, { [`${p.id}_key`]: valeur }).subscribe({
-      next: () => { this.cles[p.id] = ''; this.ok.set(valeur ? `Clé ${p.label} enregistrée (chiffrée sur le serveur).` : `Clé ${p.label} supprimée.`); this.charger(); },
-      error: e => this.error.set(e?.error?.error ?? 'Clé refusée.'),
-    });
-  }
-
-  preferer(fournisseur: string, modele: string): void {
-    this.rf.put<IaReglages>('/ai-settings/', { provider: fournisseur, models: { [fournisseur]: modele } }).subscribe({
-      next: s => { this.reglages.set(s); this.ok.set('Préférences enregistrées.'); },
-      error: e => this.error.set(e?.error?.error ?? 'Refusé.'),
-    });
-  }
 }

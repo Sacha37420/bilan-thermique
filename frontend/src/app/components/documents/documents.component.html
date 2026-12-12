@@ -1,12 +1,13 @@
 <section class="rf-card" aria-labelledby="docs-h">
   <div class="rf-card-head"><h2 id="docs-h">{{ titre }}</h2></div>
   <p class="rf-hint">Déposez un DPE (PDF ou XML de l'ADEME), un audit, une facture. Le texte est lu sur le serveur. Un XML DPE
-    donne directement des valeurs, sans IA. Pour un PDF, vous pouvez demander à <strong>votre</strong> IA de proposer des valeurs :
+    donne directement des valeurs, sans IA. Pour un PDF, vous pouvez demander à l'IA du lab, sur <strong>votre</strong> compte Modal, de proposer des valeurs :
     chacune est contrôlée (plage, cohérence, extrait retrouvé dans le document) et n'entre dans la fiche que si vous l'acceptez.</p>
   @if (!storage()) { <p class="rf-hint">L'original n'est pas conservé sur ce serveur : seul le texte lu est gardé.</p> }
   <label class="rf-btn" style="display: inline-flex; align-items: center; cursor: pointer">Déposer un document
     <input type="file" accept=".pdf,.xml,.txt" (change)="upload($event)" [disabled]="busy()" aria-label="Déposer un document" style="display:none"></label>
   @if (error()) { <p class="rf-error" role="alert">{{ error() }}</p> }
+  @if (manageUrl(); as url) { <p><a class="rf-btn" [href]="url">Activer l'IA de cette application</a></p> }
   @if (ok()) { <p class="rf-ok" role="status">{{ ok() }}</p> }
   @if (jobMsg()) { <p class="rf-hint" role="status">{{ jobMsg() }}</p> }
 
@@ -25,9 +26,6 @@
               <button type="button" class="rf-btn danger" (click)="remove(d)" [attr.aria-label]="'Supprimer ' + d.filename">Supprimer</button></td></tr>
         }
       </tbody></table></div>
-    <label class="rf-field" style="max-width: 18rem"><span>Fournisseur</span>
-      <select [(ngModel)]="provider" aria-label="Fournisseur d’IA">
-        @for (p of providers(); track p.id) { <option [value]="p.id">{{ p.label }}{{ p.configured ? '' : ' (aucune clé)' }}</option> }</select></label>
   }
 
   @if (estimate(); as e) {
@@ -35,13 +33,12 @@
       <h3 id="est-h">Avant l'envoi</h3>
       <p>{{ e.warning }}</p>
       <ul>
-        <li>Fournisseur : {{ e.provider_label }} — modèle {{ e.model }}</li>
+        <li>{{ e.provider_label }}</li>
         <li>Pages envoyées : {{ e.pages.join(', ') }}</li>
         <li>Environ {{ e.tokens_estimated | number:'1.0-0' }} jetons en entrée{{ e.fits ? '' : ' — trop long pour ce modèle' }}</li>
       </ul>
-      @if (!e.key_configured) { <p class="rf-error">Aucune clé {{ e.provider_label }} : <a routerLink="/ia" [queryParams]="ctx.queryParams()">configurez-la dans l'onglet IA</a> d'abord.</p> }
       <div class="rf-row">
-        <button type="button" class="rf-btn primary" (click)="extract()" [disabled]="!e.key_configured || !e.fits || busy()">Envoyer et lire</button>
+        <button type="button" class="rf-btn primary" (click)="extract()" [disabled]="!e.fits || busy()">Envoyer et lire</button>
         <button type="button" class="rf-btn" (click)="estimate.set(null)">Annuler</button></div>
     </div>
   }

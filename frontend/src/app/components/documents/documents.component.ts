@@ -1,7 +1,5 @@
 import { Component, Input, OnChanges, OnDestroy, inject, output, signal } from '@angular/core';
-import { FormsModule } from '@angular/forms';
 import { DecimalPipe } from '@angular/common';
-import { RouterLink } from '@angular/router';
 import { ApiService } from '../../core/api.service';
 import { RefonteApiService } from '../../core/refonte-api.service';
 import { ContexteService } from '../../core/contexte.service';
@@ -12,16 +10,18 @@ interface Prop { id: number; key: string; label: string; value: unknown; unit: s
   check: string; check_message: string; decision: string; document: string; provider: string; }
 interface Estimate { provider: string; provider_label: string; model: string; pages: number[]; tokens_estimated: number;
   fits: boolean; key_configured: boolean; warning: string; }
-interface Prov { id: string; label: string; configured: boolean; }
+/** Erreur uniforme de l'IA du lab (chantier modal-ia) : `{code: 'ai_…', detail, manage_url?}`. */
+interface ErreurIa { code?: string; detail?: string; manage_url?: string; }
 
 const CHECK_LABEL: Record<string, string> = { ok: 'contrôle passé', hors_plage: 'hors plage plausible',
   incoherent: 'incohérent avec la fiche', extrait_introuvable: 'extrait introuvable dans le document', cle_inconnue: 'donnée inconnue' };
 
-/** Documents d'un bâtiment (refonte, Lot 21) : dépôt, lecture, extraction par l'IA de l'auteur, propositions à valider. */
+/** Documents d'un bâtiment (refonte, Lot 21) : dépôt, lecture, extraction par l'IA du lab sur le compte de l'auteur
+ *  (chantier modal-ia), propositions à valider. */
 @Component({
   selector: 'app-documents',
   standalone: true,
-  imports: [FormsModule, DecimalPipe, RouterLink],
+  imports: [DecimalPipe],
   templateUrl: './documents.component.html',
 })
 export class DocumentsComponent implements OnChanges, OnDestroy {
@@ -40,11 +40,11 @@ export class DocumentsComponent implements OnChanges, OnDestroy {
   checkLabel = CHECK_LABEL;
   docs = signal<Doc[]>([]);
   props = signal<Prop[]>([]);
-  providers = signal<Prov[]>([]);
+  /** Lien « Activer l'IA de cette application » (oauth-hub), présent quand l'IA n'est pas prête ou le crédit épuisé. */
+  manageUrl = signal('');
   storage = signal(false);
   estimate = signal<Estimate | null>(null);
   estimateDoc = signal<number | null>(null);
-  provider = 'claude';
   jobMsg = signal('');
   busy = signal(false);
   error = signal('');
@@ -58,8 +58,6 @@ export class DocumentsComponent implements OnChanges, OnDestroy {
     this.rf.get<{ results: Doc[]; storage: boolean }>(`/batiments/${this.buildingId}/documents/`).subscribe({ next: r => {
       this.docs.set(r.results); this.storage.set(r.storage); } });
     this.rf.get<{ results: Prop[] }>(`/batiments/${this.buildingId}/propositions/`).subscribe({ next: r => this.props.set(r.results) });
-    this.rf.get<{ providers: Prov[]; preferences: { provider: string } }>('/ai-settings/').subscribe({ next: s => {
-      this.providers.set(s.providers); this.provider = s.preferences.provider; } });
   }
 
   pending(): Prop[] { return this.props().filter(p => p.decision === 'en_attente'); }
@@ -85,24 +83,31 @@ export class DocumentsComponent implements OnChanges, OnDestroy {
     this.rf.del(`/documents/${d.id}/`).subscribe({ next: () => { this.estimate.set(null); this.load(); } });
   }
 
+  /** Affiche une erreur de l'API ; une erreur de l'IA du lab donne aussi, s'il y a lieu, le lien « Activer ». */
+  private echec(e: { error?: ErreurIa } | null | undefined, repli: string): void {
+    this.error.set(e?.error?.detail ?? repli);
+    this.manageUrl.set(e?.error?.manage_url ?? '');
+  }
+
   askEstimate(d: Doc): void {
-    this.error.set(''); this.estimate.set(null); this.estimateDoc.set(d.id);
-    this.rf.post<Estimate>(`/documents/${d.id}/estimation/`, { provider: this.provider }).subscribe({
-      next: e => this.estimate.set(e), error: e => this.error.set(e?.error?.detail ?? 'Estimation impossible.') });
+    this.error.set(''); this.manageUrl.set(''); this.estimate.set(null); this.estimateDoc.set(d.id);
+    this.rf.post<Estimate>(`/documents/${d.id}/estimation/`, {}).subscribe({
+      next: e => this.estimate.set(e), error: e => this.echec(e, 'Estimation impossible.') });
   }
 
   extract(): void {
     const e = this.estimate(); const id = this.estimateDoc();
     if (!e || !id) return;
-    this.error.set(''); this.busy.set(true);
-    this.rf.post<{ id: number }>(`/documents/${id}/extraire/`, { provider: e.provider, model: e.model, pages: e.pages, confirm: true }).subscribe({
+    this.error.set(''); this.manageUrl.set(''); this.busy.set(true);
+    this.rf.post<{ id: number }>(`/documents/${id}/extraire/`, { pages: e.pages, confirm: true }).subscribe({
       next: j => { this.estimate.set(null); this.jobMsg.set('Lecture par l’IA en cours…'); clearInterval(this.timer);
         this.timer = setInterval(() => this.api.getJob(j.id).subscribe({ next: x => {
-          const job = x as { status: string; message: string };
+          const job = x as { status: string; message: string; result?: ErreurIa | null };
           this.jobMsg.set(job.message || 'Lecture en cours…');
+          if (job.status === 'ERROR') this.manageUrl.set(job.result?.manage_url ?? '');
           if (job.status === 'DONE' || job.status === 'ERROR') { clearInterval(this.timer); this.busy.set(false); this.load(); }
         } }), 1500); },
-      error: er => { this.busy.set(false); this.error.set(er?.error?.detail ?? 'Envoi refusé.'); },
+      error: er => { this.busy.set(false); this.echec(er, 'Envoi refusé.'); },
     });
   }
 

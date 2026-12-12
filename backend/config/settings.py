@@ -200,9 +200,9 @@ TEMPLATES = [
 # FACADE_SFM_ENABLED=True dans le .env pour la réactiver.
 FACADE_SFM_ENABLED = config('FACADE_SFM_ENABLED', default=False, cast=bool)
 
-# ── Refonte, Lot 21 : coffre des clés d'IA et documents ───────────────────────
-# Clé Fernet du coffre (jamais dérivée de SECRET_KEY ; ne jamais la régénérer une fois posée).
-# Vide ⇒ coffre fermé : l'enregistrement d'une clé est refusé, rien d'autre ne change.
+# ── Refonte, Lot 21 : documents ───────────────────────────────────────────────
+# Ancien coffre des clés d'IA (retiré, chantier modal-ia) : plus aucun modèle ne la lit. Gardée pour le champ
+# chiffré (api/fields.py) que cite la migration historique 0024 ; sans effet si elle est vide.
 VAULT_ENCRYPTION_KEY = config('VAULT_ENCRYPTION_KEY', default='')
 # Dépôt des originaux dans `storage` (espace personnel de l'utilisateur, avec son jeton) : demande
 # DL-2 de DEMANDES_LAB.md. Tant qu'elle n'est pas accordée, le texte seul est gardé.
@@ -220,3 +220,13 @@ import sys as _sys
 TESTING = len(_sys.argv) > 1 and _sys.argv[1] == 'test'
 RECALCUL_EN_TEST = False
 
+# ── IA du lab (Modal, par oauth-hub) — api/lab_ai.py, contrat modal-ia I3 ──────
+LAB_AI_APP = config('LAB_AI_APP', default=KEYCLOAK_CLIENT_ID)
+LAB_AI_OAUTH_HUB_URL = config('LAB_AI_OAUTH_HUB_URL', default='http://oauth-hub-backend:8000')
+# Compte de service <app>-admin : par défaut celui que create-app-client.sh écrit déjà
+# (KEYCLOAK_ADMIN_CLIENT_ID/SECRET) — jamais un second exemplaire du secret.
+LAB_AI_SERVICE_CLIENT_ID = config('LAB_AI_SERVICE_CLIENT_ID', default=config('KEYCLOAK_ADMIN_CLIENT_ID', default=''))
+LAB_AI_SERVICE_CLIENT_SECRET = config('LAB_AI_SERVICE_CLIENT_SECRET', default=config('KEYCLOAK_ADMIN_CLIENT_SECRET', default=''))
+LAB_AI_KEYCLOAK_TOKEN_URL = config('LAB_AI_KEYCLOAK_TOKEN_URL', default='http://keycloak:8080/realms/ssolab/protocol/openid-connect/token')
+LAB_AI_WAIT_S = config('LAB_AI_WAIT_S', default=90, cast=int)
+LAB_AI_TIMEOUT_S = config('LAB_AI_TIMEOUT_S', default=120, cast=int)

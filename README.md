@@ -35,7 +35,7 @@ Un parc et un bâtiment **courants** sont partagés par tous les onglets (bandea
 | **Bâtiment** | Synthèse · données et provenance · géométrie · **Résultats en 3D** (dernier N2, par triangle) · enveloppe et systèmes (dont les protections solaires) · météo · environnement et façades · factures et mesures |
 | **Calculs** | Les simulations (catalogue documenté des moteurs) · lancer et voir le résultat (entrées exactes, fiabilité, durée) · **Améliorations** (potentiels du bâtiment par bouquet, améliorations à la main, comparaison) · historique (entrées figées, résultats, comparaison de deux calculs) |
 | **Paramétrage** | Valeurs utilisées par chaque modèle (isolants, menuiseries, archétypes, ventilation, rendements, confort d'été…), surchargées par parc ; **bouquets du parc** (copie d'un bouquet du lab, édition guidée) |
-| **IA et imports** | Clés d'IA de l'utilisateur (coffre chiffré), import de fichiers pour le parc ou pour un bâtiment, documents lus et propositions à valider |
+| **IA et imports** | IA du lab (Modal, sur le compte de l'utilisateur, activée dans oauth-hub), import de fichiers pour le parc ou pour un bâtiment, documents lus et propositions à valider |
 | **Rendu** | **Paramétrage du rendu** (sections, blocs, constructeur de graphes guidé, modèles enregistrés par parc) et **Rendu** (aperçu du document construit par le serveur, exports HTML / Word / PDF), en portée parc ou bâtiment |
 
 Outils experts, hors du menu et joignables depuis les onglets : éditeur de maillage (`/maillage`), environnement d'un
