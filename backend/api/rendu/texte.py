@@ -9,7 +9,9 @@ import html
 import re
 
 _GRAS = re.compile(r'\*\*(.+?)\*\*')
-_ITAL = re.compile(r'(?<![*\w])\*(?!\s)(.+?)(?<!\s)\*(?![*\w])')
+# Italique sans « * » à l'intérieur : avec `.+?`, chaque « * » ouvrant parcourait tout le reste de la ligne
+# (temps quadratique, plusieurs secondes de calcul pour un bloc de 20 000 caractères).
+_ITAL = re.compile(r'(?<![*\w])\*(?!\s)([^*]+?)(?<!\s)\*(?![*\w])')
 _CODE = re.compile(r'`([^`]+)`')
 
 
@@ -70,7 +72,7 @@ def segments(ligne):
     """[(texte, gras, italique)] d'une ligne (pour Word)."""
     out = []
     pos = 0
-    pat = re.compile(r'\*\*(.+?)\*\*|(?<![*\w])\*(?!\s)(.+?)(?<!\s)\*(?![*\w])|`([^`]+)`')
+    pat = re.compile(r'\*\*(.+?)\*\*|(?<![*\w])\*(?!\s)([^*]+?)(?<!\s)\*(?![*\w])|`([^`]+)`')
     for m in pat.finditer(ligne):
         if m.start() > pos:
             out.append((ligne[pos:m.start()], False, False))

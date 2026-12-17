@@ -1,6 +1,7 @@
 """Lot 2 (refonte) — garde-fous de calcul : passe végétation comptée, verrou atomique,
 messages d'erreur sans URL, User-Agent sans donnée personnelle."""
 
+import tempfile
 import threading
 from unittest import mock
 
@@ -149,6 +150,16 @@ class NoUrlInErrorsTest(SimpleTestCase):
         with mock.patch('requests.get', side_effect=requests.ConnectionError(self.SECRET_URL)):
             with self.assertRaises(bdnb.BdnbError) as ctx:
                 bdnb.rnb_ids_at([(47.39, 0.68)])
+        self.assertNotIn('SECRET', str(ctx.exception))
+        self.assertIn('connexion impossible', str(ctx.exception))
+
+    def test_panoramax_download_error_has_no_url(self):
+        from .. import facades
+        with tempfile.TemporaryDirectory() as cache, mock.patch.object(facades, 'CACHE_DIR', cache), \
+                mock.patch('requests.get', side_effect=requests.ConnectionError(self.SECRET_URL)), \
+                mock.patch.object(facades.time, 'sleep'):
+            with self.assertRaises(facades.FacadeError) as ctx:
+                facades.load_panorama({'id': 'p1', 'hd': 'https://panoramax.test/p1.jpg'})
         self.assertNotIn('SECRET', str(ctx.exception))
         self.assertIn('connexion impossible', str(ctx.exception))
 

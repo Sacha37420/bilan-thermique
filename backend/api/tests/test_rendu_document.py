@@ -4,13 +4,14 @@ secteurs par leur classe de vue."""
 
 import json
 import os
+import time
 from unittest import mock
 
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 
 from .. import testing
 from ..models import RapportModele
-from ..rendu import gabarits
+from ..rendu import gabarits, texte
 from .test_rendu_fixtures import HOSTILE, RenduMixin
 
 _NO_AUTO_ENV = testing.without_auto_environment()
@@ -234,3 +235,21 @@ class RapportsParcTest(RenduMixin, TestCase):
         r = self.g.patch(f'/api/rapports/{lab.pk}/', {'nom': 'x'}, format='json')
         self.assertEqual((r.status_code, r.json()), (403, {'detail': 'Gabarit du lab : copiez-le dans un parc pour le modifier.'}))
         self.assertEqual(self.o.get(f'/api/rapports/{lab.pk}/').status_code, 200)       # gabarit du lab : lisible
+
+
+class TexteEnTempsLineaireTest(SimpleTestCase):
+    """Bloc « texte » : des « * » sans fermeture ne coûtent plus un temps quadratique (nuit sécurité du
+    2026-12-18 ; avant : près de 2 s de calcul par bloc de 20 000 caractères, dans la requête)."""
+
+    def test_etoiles_sans_fermeture(self):
+        for contenu in (' *a' * 6600, 'x *' * 6600):
+            with self.subTest(debut=contenu[:6]):
+                t0 = time.monotonic()
+                texte.vers_html(contenu)
+                texte.segments(contenu)
+                self.assertLess(time.monotonic() - t0, 0.5)
+
+    def test_italique_inchange(self):
+        self.assertEqual(texte.vers_html('a *b* et *deux mots* **g**'),
+                         '<p>a <em>b</em> et <em>deux mots</em> <strong>g</strong></p>')
+        self.assertEqual(texte.segments('a *b* c'), [('a ', False, False), ('b', False, True), (' c', False, False)])

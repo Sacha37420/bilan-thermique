@@ -180,6 +180,9 @@ class MemberDetailView(APIView):
         if m.role == PortfolioMember.GESTIONNAIRE_PARC and \
                 p.members.filter(role=PortfolioMember.GESTIONNAIRE_PARC).count() == 1:
             return Response({'detail': 'Le parc garde au moins un gestionnaire.'}, status=status.HTTP_409_CONFLICT)
+        # Les invitations encore ouvertes du membre retiré tombent avec lui : sinon il pouvait se
+        # réinviter (jusqu'à 50 utilisations, 30 jours) ou confier le code à d'autres.
+        p.invitations.filter(created_by=m.sub, revoked_at__isnull=True).update(revoked_at=timezone.now())
         m.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 

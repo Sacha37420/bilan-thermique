@@ -33,6 +33,28 @@ def _building(request, pk):
     return get_object_or_404(access.visible_buildings(request), pk=pk)
 
 
+#: Jeux construits par l'app depuis des sources publiques : proposés à tous (DatasetsView).
+PUBLIC_KINDS = ('tmy', 'reel', 'station', 'tracc')
+
+
+def usable_datasets(request, building=None):
+    """Jeux météo qu'un appelant peut désigner par leur id : ceux des sources publiques, ses propres
+    imports, et celui déjà choisi pour `building`. Un import est privé (DatasetsView ne le liste qu'à son
+    auteur) : sans ce filtre, un id suffisait à lire la position et les statistiques d'un jeu importé par un
+    autre compte, ou à le rattacher à son bâtiment."""
+    return usable_datasets_for(access.sub_of(request), building)
+
+
+def usable_datasets_for(sub, building=None):
+    """`usable_datasets` pour un `sub` donné (outils MCP)."""
+    q = Q(kind__in=PUBLIC_KINDS)
+    if sub:
+        q |= Q(owner_sub=sub)
+    if building is not None and building.weather_dataset_id:
+        q |= Q(pk=building.weather_dataset_id)
+    return WeatherDataset.objects.defer('series').filter(q)
+
+
 def ident(value):
     """Identifiant numérique reçu dans un corps de requête ; sinon 400 (et non une erreur 500 à la requête)."""
     if isinstance(value, bool) or not str(value).isdigit():
@@ -131,7 +153,7 @@ class BuildingWeatherView(APIView):
         if not access.can_declare(request, b):
             return Response({'detail': 'Lecture seule sur ce bâtiment.'}, status=status.HTTP_403_FORBIDDEN)
         did = request.data.get('dataset_id')
-        b.weather_dataset = get_object_or_404(WeatherDataset, pk=ident(did)) if did else None
+        b.weather_dataset = get_object_or_404(usable_datasets(request, b), pk=ident(did)) if did else None
         b.save(update_fields=['weather_dataset'])
         return Response({'selected': b.weather_dataset_id})
 
@@ -146,7 +168,7 @@ class CompareWeatherView(APIView):
             return Response({'detail': 'De un à quatre jeux météo.'}, status=status.HTTP_400_BAD_REQUEST)
         rows = []
         for did in ids:
-            ds = get_object_or_404(WeatherDataset.objects.defer('series'), pk=ident(did))
+            ds = get_object_or_404(usable_datasets(request, b), pk=ident(did))
             spec = {'dataset_id': ds.pk, 'start': request.data.get('start') or None, 'end': request.data.get('end') or None}
             try:
                 run, _ = calc_service.run_level(b, 'N1', weather_spec=spec, owner_sub=access.sub_of(request))

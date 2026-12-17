@@ -193,3 +193,33 @@ class MeteoApiTest(TestCase):
         r = client_for().post('/api/meteo/importer/', {'format': 'csv', 'content': txt, 'batiment': self.b.pk}, format='json')
         self.assertEqual(r.status_code, 201, r.content)
         self.assertEqual(r.json()['stats']['n_hours'], 24)
+
+
+@patch_jwks()
+class ImportPriveTest(TestCase):
+    """Un jeu importé est privé à son auteur : un autre compte ne peut ni le rattacher, ni le comparer, ni le
+    désigner dans une variante ou un calcul par son id (nuit sécurité du 2026-12-18)."""
+
+    def setUp(self):
+        self.b = Building.objects.create(name='b', georef_lat=47.39, georef_lon=0.69)
+        self.prive = ws.save('import', 'Import privé', synthetic_year(days=3), lat=47.39, lon=0.69, owner_sub='auteur')
+
+    def test_un_autre_compte_ne_designe_pas_l_import(self):
+        autre = client_for(sub='autre')
+        url = f'/api/batiments/{self.b.pk}'
+        self.assertEqual(autre.put(f'{url}/meteo/', {'dataset_id': self.prive.pk}, format='json').status_code, 404)
+        self.assertEqual(autre.post(f'{url}/comparer-meteo/', {'jeux': [self.prive.pk]}, format='json').status_code, 404)
+        self.assertEqual(autre.post(f'{url}/scenarios/', {'name': 'V', 'dataset_id': self.prive.pk},
+                                    format='json').status_code, 404)
+        self.assertEqual(autre.post(f'{url}/calculer/', {'niveaux': ['N0'], 'meteo': {'dataset_id': self.prive.pk}},
+                                    format='json').status_code, 404)
+        self.b.refresh_from_db()
+        self.assertIsNone(self.b.weather_dataset_id)
+        self.assertFalse(self.b.scenarios.exists())
+
+    def test_l_auteur_le_rattache_et_les_jeux_publics_restent_ouverts(self):
+        r = client_for(sub='auteur').put(f'/api/batiments/{self.b.pk}/meteo/', {'dataset_id': self.prive.pk}, format='json')
+        self.assertEqual(r.json()['selected'], self.prive.pk)
+        tmy = ws.save('tmy', 'Année type', synthetic_year(days=3), lat=47.39, lon=0.69)
+        r = client_for(sub='autre').put(f'/api/batiments/{self.b.pk}/meteo/', {'dataset_id': tmy.pk}, format='json')
+        self.assertEqual(r.json()['selected'], tmy.pk)

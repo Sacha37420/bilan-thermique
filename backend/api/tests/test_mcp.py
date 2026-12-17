@@ -10,7 +10,7 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from .. import facts
+from .. import facts, weather_service as ws
 from ..models import Building, BuildingAccess, FactProposal, McpToken, Portfolio, PortfolioMember
 from ..testing import client_for, patch_jwks, synthetic_year
 from .test_calage import seeded
@@ -143,6 +143,14 @@ class ToolsTest(McpTestBase):
         cmp_, err = call(tok, 'comparer_scenarios', batiment_id=self.b.pk, scenarios=[None])
         self.assertFalse(err, cmp_)
         self.assertEqual(cmp_['rows'][0]['scenario_name'], 'État actuel')
+
+    def test_comparer_refuse_l_import_meteo_d_un_autre(self):
+        """Un jeu météo importé est privé à son auteur, par l'outil MCP aussi (nuit sécurité du 2026-12-18)."""
+        prive = ws.save('import', 'Import privé', synthetic_year(days=3), owner_sub='quelqu-un-d-autre')
+        tok, _ = self.token(scope='ecrire')
+        out, err = call(tok, 'comparer_scenarios', batiment_id=self.b.pk, scenarios=[None], meteos=[prive.pk])
+        self.assertTrue(err)
+        self.assertEqual(out['error'], 'arguments')
 
     def test_propose_then_apply_only_with_controls(self):
         """Recette du lot : depuis Claude Code, lire un document, proposer, appliquer après accord."""

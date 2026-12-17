@@ -49,6 +49,15 @@ class LocalReadingTest(TestCase):
         with self.assertRaises(documents.DocumentError):
             documents.parse_dpe_xml(b'<?xml version="1.0"?><!DOCTYPE a [<!ENTITY x "y">]><a>&x;</a>')
 
+    def test_xml_dtd_refused_anywhere_and_in_utf16(self):
+        """Nuit sécurité du 2026-12-18 : la déclaration ne se cache ni derrière un long commentaire ni en UTF-16."""
+        dtd = '<!DOCTYPE a [<!ENTITY x "y">]><a>&x;</a>'
+        for data in (('<?xml version="1.0"?><!--' + 'x' * 6000 + '-->' + dtd).encode(),
+                     ('<?xml version="1.0" encoding="UTF-16"?>' + dtd).encode('utf-16')):
+            with self.subTest(taille=len(data)), self.assertRaises(documents.DocumentError):
+                documents.parse_dpe_xml(data)
+        self.assertTrue(documents.parse_dpe_xml(DPE_XML))     # un XML DPE ordinaire reste lu
+
     def test_pdf_text_extracted_locally(self):
         pages = documents.pdf_pages(minimal_pdf('Uw = 2,8 W/m2.K double vitrage'))
         self.assertIn('Uw = 2,8', pages[0])
