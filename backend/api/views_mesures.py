@@ -17,6 +17,7 @@ from rest_framework.views import APIView
 from . import access, calc_service, calibration, facts, geometry_service, tasks
 from .models import Job, Measurement
 from .serializers import JobSerializer
+from .views_meteo import ident, usable_datasets
 
 ENERGIES = ('electricite', 'gaz', 'fioul', 'bois', 'reseau')
 
@@ -100,6 +101,9 @@ class CalibrateView(APIView):
             return Response({'detail': 'Factures ou courbe de ce bâtiment attendues.'}, status=status.HTTP_400_BAD_REQUEST)
         if len(m.values) < 3:
             return Response({'detail': 'Au moins trois périodes facturées pour caler.'}, status=status.HTTP_400_BAD_REQUEST)
+        did = request.data.get('dataset_id')
+        if did and not usable_datasets(request, b).filter(pk=ident(did)).exists():
+            return Response({'detail': 'Jeu météo inconnu.'}, status=status.HTTP_404_NOT_FOUND)
         if b.georef_lat is None and not request.data.get('dataset_id'):
             return Response({'detail': 'Bâtiment sans position : choisissez une météo.'}, status=status.HTTP_400_BAD_REQUEST)
         job = Job.objects.create(kind='calibrate', params={'building_id': b.pk, 'measurement_id': m.pk},

@@ -17,6 +17,7 @@ from rest_framework.views import APIView
 from . import access, calc_service
 from .access import visible_buildings
 from .models import CalcRun, Scenario
+from .views_meteo import ident, usable_datasets
 
 MAX_LIST = 50
 
@@ -162,6 +163,9 @@ class CalculerView(APIView):
         if d['scenario'] is not None and sc is None:
             return Response({'detail': 'Variante inconnue.'}, status=status.HTTP_400_BAD_REQUEST)
         meteo = {k: v for k, v in d['meteo'].items() if k in ('dataset_id', 'start', 'end')}
+        if meteo.get('dataset_id') not in (None, '') and \
+                not usable_datasets(request, b).filter(pk=ident(meteo['dataset_id'])).exists():
+            return Response({'detail': 'Jeu météo inconnu.'}, status=status.HTTP_404_NOT_FOUND)
         levels = list(dict.fromkeys(d['niveaux']))
         if 'N2' in levels and not access.can_manage(request, b):
             return Response({'detail': 'Le N2 est réservé aux gestionnaires du bâtiment.'}, status=status.HTTP_403_FORBIDDEN)

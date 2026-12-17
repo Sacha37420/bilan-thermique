@@ -17,6 +17,7 @@ import re
 import time
 import unicodedata
 import xml.etree.ElementTree as ET
+from xml.parsers import expat
 
 from . import facts, questionnaire
 
@@ -62,10 +63,26 @@ XML_WEIGHTED = {  # (élément parent, valeur, surface)
 }
 
 
+def _sans_dtd(data: bytes) -> None:
+    """Lève DocumentError si le XML porte une déclaration de type ou d'entité, où qu'elle soit et quel que
+    soit l'encodage : même analyseur (expat) que la lecture, arrêté à la déclaration, avant toute expansion
+    d'entité. Le repérage d'octets en tête de fichier se contournait (long commentaire avant, UTF-16)."""
+    def refus(*_args):
+        raise DocumentError('XML refusé (déclaration de type ou d’entité).')
+    parser = expat.ParserCreate()
+    parser.StartDoctypeDeclHandler = refus
+    parser.EntityDeclHandler = refus
+    try:
+        parser.Parse(data, True)
+    except expat.ExpatError:
+        raise DocumentError('XML illisible.') from None
+
+
 def parse_dpe_xml(data: bytes):
     """[(clé, valeur, extrait)] tirés d'un XML DPE. Lève DocumentError si ce n'est pas un XML lisible."""
     if b'<!DOCTYPE' in data[:2000] or b'<!ENTITY' in data[:5000]:
         raise DocumentError('XML refusé (déclaration de type ou d’entité).')
+    _sans_dtd(data)
     try:
         root = ET.fromstring(data)
     except ET.ParseError:

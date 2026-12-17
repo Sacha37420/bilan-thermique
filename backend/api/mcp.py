@@ -35,7 +35,8 @@ from rest_framework.views import APIView
 from . import access, calc_service, documents, facts
 from . import scenarios as sc_service
 from .authentication import McpTokenAuthentication, McpUser
-from .models import Building, BuildingDocument, FactProposal, McpToken, Scenario, WeatherDataset
+from .models import Building, BuildingDocument, FactProposal, McpToken, Scenario
+from .views_meteo import usable_datasets_for
 
 log = logging.getLogger(__name__)
 
@@ -355,7 +356,7 @@ def _executer(nom: str, user: McpUser, args: dict):
             scs.append(None if i is None else _scenario(b, {'scenario_id': i}))
         meteos = args.get('meteos') or []
         if not isinstance(meteos, list) or len(meteos) > 3 or any(_int(m) is None for m in meteos) \
-                or WeatherDataset.objects.filter(pk__in=meteos).count() != len(set(meteos)):
+                or usable_datasets_for(user.sub, b).filter(pk__in=meteos).count() != len(set(meteos)):
             raise ErreurOutil('arguments', 'meteos : trois jeux météo connus au plus.')
         rows = sc_service.compare(b, scs, meteos, user.sub)
         vig = [v for s in scs if s is not None for v in sc_service.vigilance(s)]
