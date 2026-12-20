@@ -240,6 +240,20 @@ class ParcAccessTest(TestCase):
         mid = PortfolioMember.objects.get(portfolio=self.p, sub='g').pk
         self.assertEqual(self.g.delete(f'/api/parcs/{self.pid}/membres/{mid}/').status_code, 409)
 
+    def test_removed_manager_s_open_invitations_are_revoked(self):
+        g2 = client_for(sub='g2')
+        g2.post('/api/invitations/accepter/', {'code': self._invite('gestionnaire_parc')}, format='json')
+        r = g2.post(f'/api/parcs/{self.pid}/invitations/', {'role': 'gestionnaire_parc', 'days': 30, 'max_uses': 5},
+                    format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        mid = PortfolioMember.objects.get(portfolio=self.p, sub='g2').pk
+        self.assertEqual(self.g.delete(f'/api/parcs/{self.pid}/membres/{mid}/').status_code, 204)
+        self.assertEqual(g2.post('/api/invitations/accepter/', {'code': r.json()['code']}, format='json').status_code, 400)
+        self.assertFalse(PortfolioMember.objects.filter(portfolio=self.p, sub='g2').exists())
+        # Les invitations des autres gestionnaires restent valables.
+        self.assertEqual(client_for(sub='x').post('/api/invitations/accepter/', {'code': self._invite('lecteur')},
+                                                  format='json').status_code, 200)
+
     def test_members_list_exposes_names_not_subs(self):
         client_for(sub='zz-secret-sub', preferred_username='lea').post(
             '/api/invitations/accepter/', {'code': self._invite('lecteur')}, format='json')

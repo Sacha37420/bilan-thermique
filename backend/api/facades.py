@@ -145,7 +145,7 @@ def load_panorama(pano, quality='hd'):
                 last = exc
                 time.sleep(1 + attempt)
         else:
-            raise FacadeError(f"Téléchargement Panoramax impossible ({last}).")
+            raise FacadeError(f"Téléchargement Panoramax impossible ({net.reason(last)}).")
     return np.asarray(Image.open(path).convert('RGB'))
 
 
