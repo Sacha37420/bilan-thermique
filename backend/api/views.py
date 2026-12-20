@@ -360,13 +360,24 @@ class FetchWeatherView(APIView):
 class JobDetailView(generics.RetrieveAPIView):
     """GET /api/jobs/<id>/ — état d'une tâche asynchrone (polling frontend).
     Refonte (Lot 11) : un job lancé par quelqu'un (owner_sub) n'est rendu qu'à lui ; les jobs
-    d'avant la refonte (sans auteur) restent lisibles comme avant."""
+    d'avant la refonte (sans auteur) restent lisibles comme avant — sauf ceux d'un bâtiment que
+    l'appelant ne voit pas (le recalcul automatique lance des N2 sans auteur sur des bâtiments de parc)."""
 
     serializer_class = JobSerializer
 
     def get_queryset(self):
         from django.db.models import Q
         return Job.objects.filter(Q(owner_sub='') | Q(owner_sub=_sub(self.request)))
+
+    def get_object(self):
+        job = super().get_object()
+        if not job.owner_sub:
+            bid = (job.params or {}).get('building_id') if isinstance(job.params, dict) else None
+            if bid is not None and not (isinstance(bid, int) and
+                                        access.visible_buildings(self.request).filter(pk=bid).exists()):
+                from django.http import Http404
+                raise Http404
+        return job
 
 
 class PrecomputeShadowsView(APIView):
