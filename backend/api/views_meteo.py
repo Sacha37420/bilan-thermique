@@ -60,7 +60,7 @@ def usable_datasets_for(sub, building=None):
 
 def ident(value):
     """Identifiant numérique reçu dans un corps de requête ; sinon 400 (et non une erreur 500 à la requête)."""
-    if isinstance(value, bool) or not str(value).isdigit():
+    if isinstance(value, bool) or not (str(value).isascii() and str(value).isdigit()):
         raise serializers.ValidationError({'detail': 'Identifiant invalide.'})
     return int(value)
 
