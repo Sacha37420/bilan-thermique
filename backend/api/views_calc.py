@@ -148,7 +148,9 @@ class CalculerSerializer(serializers.Serializer):
 def scenario_of(building, sid):
     if sid in (None, ''):
         return None
-    return Scenario.objects.filter(pk=sid, building=building).first()
+    if isinstance(sid, bool) or not (str(sid).isascii() and str(sid).isdigit()):
+        return None  # identifiant non numérique : variante inconnue (et non une erreur 500)
+    return Scenario.objects.filter(pk=int(sid), building=building).first()
 
 
 class CalculerView(APIView):

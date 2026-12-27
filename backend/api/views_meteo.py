@@ -11,6 +11,7 @@ POST /api/batiments/<id>/comparer-meteo/     {jeux: [ids], start?, end?} → N1 
 from datetime import date
 
 from django.db.models import Q
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import serializers, status
 from rest_framework.response import Response
@@ -30,6 +31,8 @@ def summary(ds):
 
 
 def _building(request, pk):
+    if pk is not None and (isinstance(pk, bool) or not (str(pk).isascii() and str(pk).isdigit())):
+        raise Http404  # identifiant non numérique : 404 (et non une erreur 500 à la requête)
     return get_object_or_404(access.visible_buildings(request), pk=pk)
 
 
@@ -57,7 +60,7 @@ def usable_datasets_for(sub, building=None):
 
 def ident(value):
     """Identifiant numérique reçu dans un corps de requête ; sinon 400 (et non une erreur 500 à la requête)."""
-    if isinstance(value, bool) or not str(value).isdigit():
+    if isinstance(value, bool) or not (str(value).isascii() and str(value).isdigit()):
         raise serializers.ValidationError({'detail': 'Identifiant invalide.'})
     return int(value)
 

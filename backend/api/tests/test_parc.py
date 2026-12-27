@@ -268,6 +268,15 @@ class ParcAccessTest(TestCase):
         self.assertEqual(self.g.get(f'/api/jobs/{mine.pk}/').status_code, 200)
         self.assertEqual(client_for(sub='o').get(f'/api/jobs/{legacy.pk}/').status_code, 200)
 
+    def test_ownerless_job_of_a_parc_building_hidden_from_outsider(self):
+        # Recalcul automatique : N2 lancé sans auteur sur un bâtiment de parc (recalcul/execution.py).
+        auto = Job.objects.create(kind='n2_fiche', params={'building_id': self.b1.pk, 'scenario_id': None},
+                                  result={'calc_run_id': 1, 'heating_kwh': 1234.5})
+        commun = Job.objects.create(kind='n2_fiche', params={'building_id': self.common.pk})
+        self.assertEqual(client_for(sub='o').get(f'/api/jobs/{auto.pk}/').status_code, 404)
+        self.assertEqual(self.g.get(f'/api/jobs/{auto.pk}/').status_code, 200)
+        self.assertEqual(client_for(sub='o').get(f'/api/jobs/{commun.pk}/').status_code, 200)
+
     def test_attach_common_building(self):
         r = self.g.post(f'/api/parcs/{self.pid}/rattacher/', {'building_id': self.common.pk}, format='json')
         self.assertEqual(r.status_code, 200)

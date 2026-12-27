@@ -16,6 +16,7 @@ north_offset_deg, voir observed_env.LocalFrame). Une façade = un groupe de murs
 import io
 import math
 import os
+import re
 import time
 from . import net
 
@@ -128,11 +129,15 @@ def load_panorama(pano, quality='hd'):
     """Image équirectangulaire (h, w, 3) uint8, mise en cache disque."""
     from PIL import Image
     os.makedirs(CACHE_DIR, exist_ok=True)
+    if not re.fullmatch(r'[A-Za-z0-9-]{1,64}', str(pano.get('id') or '')):
+        raise FacadeError("Photo Panoramax avec un identifiant inattendu.")
     path = os.path.join(CACHE_DIR, f"{pano['id']}_{quality}.jpg")
     if not os.path.exists(path):
         url = pano.get(quality) or pano.get('sd')
         if not url:
             raise FacadeError("Photo Panoramax sans image téléchargeable.")
+        if not str(url).startswith('https://'):
+            raise FacadeError("Photo Panoramax avec une adresse d'image inattendue.")
         last = None
         for attempt in range(3):
             try:

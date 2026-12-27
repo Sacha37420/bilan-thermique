@@ -96,7 +96,7 @@ class CalibrateView(APIView):
         b = get_object_or_404(access.visible_buildings(request), pk=pk)
         if not access.can_declare(request, b):
             return Response({'detail': 'Lecture seule sur ce bâtiment.'}, status=status.HTTP_403_FORBIDDEN)
-        m = Measurement.objects.filter(pk=request.data.get('measurement_id'), building=b).first()
+        m = Measurement.objects.filter(pk=ident(request.data.get('measurement_id')), building=b).first()
         if m is None or not access.can_see_personal(request, b, m.owner_sub) or m.kind not in ('facture', 'courbe'):
             return Response({'detail': 'Factures ou courbe de ce bâtiment attendues.'}, status=status.HTTP_400_BAD_REQUEST)
         if len(m.values) < 3:
@@ -117,7 +117,7 @@ class ApplyCalibrationView(APIView):
         b = get_object_or_404(access.visible_buildings(request), pk=pk)
         if not access.can_declare(request, b):
             return Response({'detail': 'Lecture seule sur ce bâtiment.'}, status=status.HTTP_403_FORBIDDEN)
-        job = Job.objects.filter(pk=request.data.get('job_id'), kind='calibrate', owner_sub=access.sub_of(request),
+        job = Job.objects.filter(pk=ident(request.data.get('job_id')), kind='calibrate', owner_sub=access.sub_of(request),
                                  status=Job.DONE, params__building_id=b.pk).first()
         if job is None or not (job.result or {}).get('parameters'):
             return Response({'detail': 'Calage introuvable ou sans paramètre.'}, status=status.HTTP_400_BAD_REQUEST)

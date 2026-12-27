@@ -194,6 +194,14 @@ class MeteoApiTest(TestCase):
         self.assertEqual(r.status_code, 201, r.content)
         self.assertEqual(r.json()['stats']['n_hours'], 24)
 
+    def test_non_numeric_ids_refused_not_500(self):
+        c = client_for()
+        self.assertEqual(c.get('/api/meteo/jeux/?batiment=abc').status_code, 404)
+        self.assertEqual(c.post('/api/meteo/stations/', {'batiment': 'abc'}, format='json').status_code, 404)
+        self.assertEqual(c.get(f'/api/batiments/{self.b.pk}/simulation/?niveau=N1&scenario=abc').status_code, 400)
+        self.assertEqual(c.get(f'/api/batiments/{self.b.pk}/resultat/?scenario=abc').status_code, 200)
+        self.assertEqual(c.get('/api/ameliorations/actions/?parc=%C2%B2').status_code, 404)
+
 
 @patch_jwks()
 class ImportPriveTest(TestCase):

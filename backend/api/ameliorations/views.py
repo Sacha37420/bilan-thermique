@@ -30,7 +30,7 @@ class ActionsView(APIView):
         pid = request.query_params.get('parc')
         cfg = None
         if pid not in (None, ''):
-            p = _portfolio(request, int(pid) if str(pid).isdigit() else -1)
+            p = _portfolio(request, int(pid) if str(pid).isascii() and str(pid).isdigit() else -1)
             cfg = reglages.effective(p, 'parametrage')
         return Response(catalogue.catalogue_json(cfg))
 

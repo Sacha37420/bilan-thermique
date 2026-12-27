@@ -125,6 +125,13 @@ class MeasurementApiTest(TestCase):
         self.assertEqual(me.post(f'/api/batiments/{b.pk}/calage/appliquer/', {'job_id': job.pk}, format='json').status_code, 200)
         self.assertEqual(facts.effective_values(b)['mur.u'], 0.7)
 
+    def test_non_numeric_ids_refused_not_500(self):
+        b = seeded()
+        me = client_for(sub='me')
+        for bad in ('abc', ['1'], '²'):
+            self.assertEqual(me.post(f'/api/batiments/{b.pk}/calage/', {'measurement_id': bad}, format='json').status_code, 400)
+            self.assertEqual(me.post(f'/api/batiments/{b.pk}/calage/appliquer/', {'job_id': bad}, format='json').status_code, 400)
+
     def test_sensitivity_endpoint(self):
         b = seeded()
         with mock.patch('api.calc_service.tmy_weather', return_value={'series': YEAR[:24 * 60], 'source': 't'}):

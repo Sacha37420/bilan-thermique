@@ -163,6 +163,17 @@ class NoUrlInErrorsTest(SimpleTestCase):
         self.assertNotIn('SECRET', str(ctx.exception))
         self.assertIn('connexion impossible', str(ctx.exception))
 
+    def test_panoramax_refuses_odd_id_and_non_https_url(self):
+        from .. import facades
+        with tempfile.TemporaryDirectory() as cache, mock.patch.object(facades, 'CACHE_DIR', cache), \
+                mock.patch('requests.get') as get:
+            for pano in ({'id': '../x', 'hd': 'https://panoramax.test/p.jpg'},
+                         {'id': 'p1', 'hd': 'http://127.0.0.1/p.jpg'},
+                         {'id': 'p1', 'hd': 'file:///etc/passwd'}):
+                with self.assertRaises(facades.FacadeError):
+                    facades.load_panorama(pano)
+            get.assert_not_called()
+
     def test_job_message_is_fixed_for_unexpected_errors(self):
         msg = net.public_message(requests.ConnectionError(self.SECRET_URL))
         self.assertNotIn('SECRET', msg)
