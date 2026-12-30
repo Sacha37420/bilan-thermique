@@ -133,7 +133,7 @@ class Environment(models.Model):
 
 class WeatherDataset(models.Model):
     """Série météo horaire partagée (refonte, Lot 13 — api.weather_service). Stockée une fois par
-    empreinte de la série ; un fichier importé n'est pas gardé, seule la série lue l'est."""
+    empreinte de la série et par compte (un import est privé) ; un fichier importé n'est pas gardé, seule la série lue l'est."""
 
     KINDS = [('tmy', 'Année type'), ('reel', 'Période réelle (réanalyse)'), ('station', 'Station Météo-France'),
              ('tracc', 'Climat futur TRACC'), ('import', 'Import')]
@@ -142,7 +142,7 @@ class WeatherDataset(models.Model):
     lat = models.FloatField(null=True, blank=True)
     lon = models.FloatField(null=True, blank=True)
     series = models.JSONField(default=list)
-    series_hash = models.CharField(max_length=64, unique=True)
+    series_hash = models.CharField(max_length=64)
     stats = models.JSONField(default=dict, blank=True)
     meta = models.JSONField(default=dict, blank=True)
     quality = models.JSONField(default=dict, blank=True)
@@ -152,6 +152,7 @@ class WeatherDataset(models.Model):
     class Meta:
         db_table = 'weather_datasets'
         ordering = ['-created_at']
+        constraints = [models.UniqueConstraint(fields=['series_hash', 'owner_sub'], name='meteo_serie_unique_par_compte')]
 
 
 class Portfolio(models.Model):

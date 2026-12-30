@@ -59,14 +59,14 @@ export async function creerPavillon(api: Appel): Promise<Pavillon> {
 }
 
 /**
- * Une année à 9 °C sans soleil. Le vent est tiré au hasard — il n'entre pas dans le bilan mensuel — pour que
- * chaque passage importe une série nouvelle : l'app rend le jeu déjà enregistré quand la série est identique.
+ * Une année à 9 °C sans soleil. Le vent n'entre pas dans le bilan mensuel : tiré au hasard, il donne une série
+ * nouvelle ; fixé, la même série qu'au passage précédent, importée alors par un autre compte.
  */
-export function anneeConstante(): string {
+export function anneeConstante(vent?: number): string {
   const debut = Date.UTC(2023, 0, 1);
   const lignes = ['date,t_ext,dni,dhi,vent'];
   for (let h = 0; h < 8760; h++) {
-    lignes.push(`${new Date(debut + h * 3_600_000).toISOString().slice(0, 19)}Z,9,0,0,${(Math.random() * 8).toFixed(2)}`);
+    lignes.push(`${new Date(debut + h * 3_600_000).toISOString().slice(0, 19)}Z,9,0,0,${(vent ?? Math.random() * 8).toFixed(2)}`);
   }
   return lignes.join('\n');
 }

@@ -37,7 +37,7 @@ def _building(request, pk):
 
 
 #: Jeux construits par l'app depuis des sources publiques : proposés à tous (DatasetsView).
-PUBLIC_KINDS = ('tmy', 'reel', 'station', 'tracc')
+PUBLIC_KINDS = ws.PUBLIC_KINDS
 
 
 def usable_datasets(request, building=None):

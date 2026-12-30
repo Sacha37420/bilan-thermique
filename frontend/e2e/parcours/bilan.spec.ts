@@ -14,7 +14,8 @@ test('Avec sa propre météo, le besoin de chauffage d’un pavillon tombe juste
   await depot.setInputFiles({ name: 'trop-court.csv', mimeType: 'text/csv', buffer: Buffer.from('date,t_ext,dni,dhi\n2023-01-01T00:00:00Z,9,0,0\n') });
   await expect(page.getByRole('alert')).toHaveText('Au moins 24 heures attendues.');
 
-  await depot.setInputFiles({ name: fichier, mimeType: 'text/csv', buffer: Buffer.from(anneeConstante()) });
+  // Toujours la même série : d'autres comptes l'ont déjà importée, elle doit paraître quand même sous mon nom.
+  await depot.setInputFiles({ name: fichier, mimeType: 'text/csv', buffer: Buffer.from(anneeConstante(3)) });
   const jeu = page.getByRole('row').filter({ hasText: fichier });
   // 9 °C de moins que 18 °C pendant 365 jours : 3 285 degrés-jours.
   await expect(jeu.getByRole('cell').nth(3)).toHaveText(/^3\s285$/);
