@@ -10,7 +10,8 @@ Sources :
   chaleur), fichiers prospectifs ADEME / Météo-France pour 8 stations de référence de métropole ;
 - **import** : fichier EPW ou CSV de l'utilisateur.
 
-Un jeu est stocké une fois (empreinte de la série) et partagé entre bâtiments. Les trous de quelques
+Un jeu est stocké une fois (empreinte de la série) et partagé entre bâtiments ; un import, privé, l'est
+une fois par compte. Les trous de quelques
 heures sont comblés par interpolation et signalés (correctif AB1 : chaque point garde son
 `hour_index`).
 """
@@ -22,6 +23,7 @@ import math
 from datetime import date, datetime, timedelta, timezone
 
 import requests
+from django.db.models import Q
 
 from . import net, sources, weather_source
 from .fingerprint import stable_hash
@@ -39,6 +41,8 @@ TRACC_STATIONS = {  # station de référence → (lat, lon, altitude)
     'MARIGNANE': (43.4377, 5.2161, 9), 'NANCY': (48.6836, 6.2228, 212), 'RENNES': (48.0689, -1.7342, 36),
     'TOURS': (47.4444, 0.7272, 108), 'TRAPPES': (48.7744, 2.0097, 168),
 }
+#: Jeux construits par l'app depuis des sources publiques : partagés entre tous les comptes.
+PUBLIC_KINDS = ('tmy', 'reel', 'station', 'tracc')
 MAX_GAP_FILL_H = 3
 ALT_WARNING_M = 150
 STATION_MAX_KM = 60
@@ -130,7 +134,10 @@ def save(kind, label, series, *, lat=None, lon=None, owner_sub='', meta=None, qu
     if len(series) > 8784:
         raise WeatherError('Série de plus d’un an : choisissez une période plus courte.')
     h = stable_hash(series)
-    existing = WeatherDataset.objects.filter(series_hash=h).first()
+    # Partagé seulement avec qui peut le voir : un import est privé (views_meteo.usable_datasets_for). Rendre
+    # celui d'un autre compte répondait « importé » avec un jeu absent de la liste, son nom et sa position.
+    existing = (WeatherDataset.objects.filter(series_hash=h)
+                .filter(Q(kind__in=PUBLIC_KINDS) | Q(owner_sub=owner_sub or '')).first())
     if existing is not None:
         return existing
     return WeatherDataset.objects.create(

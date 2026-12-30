@@ -231,3 +231,26 @@ class ImportPriveTest(TestCase):
         tmy = ws.save('tmy', 'Année type', synthetic_year(days=3), lat=47.39, lon=0.69)
         r = client_for(sub='autre').put(f'/api/batiments/{self.b.pk}/meteo/', {'dataset_id': tmy.pk}, format='json')
         self.assertEqual(r.json()['selected'], tmy.pk)
+
+    def test_le_meme_fichier_importe_par_deux_comptes_est_dans_la_liste_de_chacun(self):
+        txt = 'date;t_ext;dni;dhi\n' + ''.join(f'2024-03-01T{h:02d}:00:00Z;8;0;0\n' for h in range(24))
+        ids = {}
+        for sub in ('auteur', 'autre'):
+            corps = {'format': 'csv', 'content': txt, 'batiment': self.b.pk, 'label': f'Météo de {sub}'}
+            r = client_for(sub=sub).post('/api/meteo/importer/', corps, format='json')
+            self.assertEqual((r.status_code, r.json()['label']), (201, f'Météo de {sub}'))
+            ids[sub] = r.json()['id']
+            # Réimporté par la même personne : le même jeu, pas un double.
+            r = client_for(sub=sub).post('/api/meteo/importer/', corps, format='json')
+            self.assertEqual(r.json()['id'], ids[sub])
+        for sub, autre in (('auteur', 'autre'), ('autre', 'auteur')):
+            liste = [j['id'] for j in client_for(sub=sub).get(f'/api/meteo/jeux/?batiment={self.b.pk}').json()['results']]
+            self.assertIn(ids[sub], liste)
+            self.assertNotIn(ids[autre], liste)
+
+    def test_un_jeu_public_ne_reprend_pas_l_import_prive_d_un_autre(self):
+        tmy = ws.save('tmy', 'Année type', synthetic_year(days=3), lat=47.39, lon=0.69, owner_sub='autre')
+        self.assertEqual((tmy.kind, tmy.label), ('tmy', 'Année type'))
+        self.assertNotEqual(tmy.pk, self.prive.pk)
+        # Les jeux publics restent partagés entre comptes.
+        self.assertEqual(ws.save('tmy', 'Autre nom', synthetic_year(days=3), owner_sub='tiers').pk, tmy.pk)
